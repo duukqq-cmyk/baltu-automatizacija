@@ -1,0 +1,140 @@
+"""Līgumu sagatavošana: skaitļi vārdiem, Pārdevējs/Pārdevēji, IIN, Word/Excel ģenerēšana."""
+import io
+import os
+import sys
+from datetime import date
+
+import docx
+import openpyxl
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from ligumu_gen import generet_paketi  # noqa: E402
+from ligumu_gen import teksts as T  # noqa: E402
+from ligumu_gen.definicija import definicija, no_tabulas, rekviziti, uz_tabulu  # noqa: E402
+from ligumu_gen.modelis import (  # noqa: E402
+    Apliecinajums, CirsmasRinda, LigumaDati, Pardevejs, bridinajumi, maksajumi, sagatavot,
+)
+
+REKV = rekviziti({"banka": "AS Banka", "konts": "LV00TEST0000000000000", "parstavji": [
+    {"nosaukums": "Valde", "teksts": "tās valdes locekļa A. B. personā, kurš rīkojas uz statūtu pamata",
+     "paraksta_vards": "Andris Bērziņš"}]})
+
+
+def _dati(n=1, e=True, priekss=True) -> LigumaDati:
+    p = [Pardevejs("Anna Ozoliņa", "320000-00000", "Meža iela 1", "200", "a@x.lv", "AS Swedbank",
+                   "LV80BANK0000435195001", 1500 if n > 1 else None, 200, True, "15/26")]
+    if n > 1:
+        p.append(Pardevejs("Pēteris Kalns", "320000-00001", "Liepu iela 2", "", "", "SEB", "LV97UNLA0000000000000",
+                           1000, 0, True))
+    return LigumaDati(e_paraksts=e, datums=date(2026, 11, 26), pardeveji=p, ipasuma_nosaukums="Mežpurvi",
+                      pagasts="Sēlpils", novads="Jēkabpils", kadastra_nr="56760040123", zg_nodalijums="123",
+                      virsmeznieciba="Zemgales", nodala="Jēkabpils",
+                      apliecinajumi=[Apliecinajums("111", date(2026, 10, 1), date(2027, 9, 30))],
+                      cirsmas=[CirsmasRinda("56760040123", "12", "3", "Kailcirte", 1.8)],
+                      summa=2500 if n > 1 else 1000, prieksligums=priekss,
+                      prieksliguma_datums=date(2026, 11, 10))
+
+
+def test_skaitli_vardiem():
+    assert T.skaitlis_vardiem(0) == "nulle"
+    assert T.skaitlis_vardiem(11) == "vienpadsmit"
+    assert T.skaitlis_vardiem(425) == "četri simti divdesmit pieci"
+    assert T.skaitlis_vardiem(1000) == "viens tūkstotis"
+    assert T.skaitlis_vardiem(21000) == "divdesmit viens tūkstotis"
+    assert T.skaitlis_vardiem(11000) == "vienpadsmit tūkstoši"
+    assert T.skaitlis_vardiem(2_000_101) == "divi miljoni simts viens"
+    assert T.eiro_vardiem(425, centi_vienmer=True) == "četri simti divdesmit pieci euro un 00 centi"
+    assert T.eiro_vardiem(1250.21) == "viens tūkstotis divi simti piecdesmit euro un 21 cents"
+    assert T.eiro(12345.6) == "12 345,60"
+    assert T.datums_garais(date(2026, 11, 26)) == "2026.gada 26.novembris"
+
+
+def test_pardevejs_vsk_dsk():
+    t = "{Pārdevējs} pērk {no Pārdevēja}, {Pārdevējam} pieder, pret {Pārdevēju}, ir {atbildīgs|atbildīgi}."
+    assert T.aizpildit(t, {}, False) == "Pārdevējs pērk no Pārdevēja, Pārdevējam pieder, pret Pārdevēju, ir atbildīgs."
+    assert T.aizpildit(t, {}, True) == "Pārdevēji pērk no Pārdevējiem, Pārdevējiem pieder, pret Pārdevējus, ir atbildīgi."
+    assert T.aizpildit("{pret Pārdevēju}", {}, True) == "pret Pārdevējiem"
+    trukst = []
+    assert T.aizpildit("Nr. {x} {nezinams}", {"x": ""}, False, trukst) == "Nr. ________ {nezinams}"
+    assert trukst == ["x", "nezinams"]
+
+
+def test_parbaudes():
+    assert T.personas_kods_derigs("320000-00000")
+    assert not T.personas_kods_derigs("010180-12345")
+    assert T.iban_derigs("LV80BANK0000435195001")
+    assert not T.iban_derigs("LV00BANK0000435195001")
+
+
+def test_iin_un_rokas_nauda():
+    m = maksajumi(_dati(), REKV)[0]          # kā Simonas aktā: 1000 − 75 IIN − 500 rokas
+    assert (m.summa, m.iin, m.rokas_nauda, m.atlikums) == (1000, 75, 200, 725)
+    m2 = maksajumi(_dati(2), REKV)
+    assert [x.summa for x in m2] == [1500, 1000] and m2[1].atlikums == 925
+    assert not any("nesakrīt" in b for b in bridinajumi(_dati(2), REKV))
+
+
+def test_samaksas_punkti():
+    d = _dati()
+    k = sagatavot(definicija(None, "cirsmas_pirkums"), d, REKV).sadalas["samaksa"][1]
+    assert [nr for nr, _ in k.apakspunkti] == ["2.2.1.", "2.2.2.", "2.2.3."]
+    assert "2.2.1.punktā" in k.apakspunkti[1][1]
+    d.prieksligums = False
+    k = sagatavot(definicija(None, "cirsmas_pirkums"), d, REKV).sadalas["samaksa"][1]
+    assert [nr for nr, _ in k.apakspunkti] == ["2.2.1.", "2.2.2."]
+    assert "LV80BANK0000435195001" in k.apakspunkti[0][1]
+    k = sagatavot(definicija(None, "cirsmas_pirkums"), _dati(2), REKV).sadalas["samaksa"][1]
+    assert k.apakspunkti[0][0] == "2.2.1." and k.apakspunkti[1][0] == "2.2.1.1."
+
+
+def _docx_teksts(b: bytes) -> str:
+    d = docx.Document(io.BytesIO(b))
+    dalas = [p.text for p in d.paragraphs]
+    for t in d.tables:
+        for r in t.rows:
+            dalas += [c.text for c in r.cells]
+    return "\n".join(dalas)
+
+
+def test_word_un_excel():
+    defin = definicija(None, "cirsmas_pirkums")
+    for n, e in ((1, True), (2, False)):
+        faili = generet_paketi(defin, _dati(n, e), REKV)
+        lig = next(b for k, b in faili.items() if k.endswith(".docx"))
+        t = _docx_teksts(lig)
+        assert "{{" not in t and "{Pārdev" not in t
+        assert "Mežpurvi" in t and "Andris Bērziņš" in t
+        assert ("Pārdevēji" in t) == (n > 1)
+        assert ("drošu elektronisko parakstu" in t) == e
+        assert ("2026.gada 26.novembris" in t) == (not e)
+        akti = [b for k, b in faili.items() if k.startswith("Iepirkuma_akts")]
+        assert len(akti) == n and len([k for k in faili if k.startswith("Izzina")]) == n
+        ws = openpyxl.load_workbook(io.BytesIO(akti[0])).active
+        assert ws["H8"].value == "Anna Ozoliņa" and ws["W24"].value == (1000 if n == 1 else 1500)
+        assert ws["AA37"].value == -200
+
+
+def test_variants_izlaisana_labojums():
+    defin = definicija(None, "cirsmas_pirkums")
+    d = _dati()
+    d.varianti = {"krautuves": "Pircējs saskaņo"}
+    d.izslegti = ["termins"]
+    d.labojumi = {"stridi": "Strīdus risina {Pārdevējs} un Pircējs."}
+    d.papildu = {"citi": ["Papildu noteikums."]}
+    citi = sagatavot(defin, d, REKV).sadalas["citi"]
+    ids = [p.id for p in citi]
+    assert "termins" not in ids and citi[-1].teksts == "Papildu noteikums."
+    assert next(p for p in citi if p.id == "krautuves").teksts.startswith("Pircējs apņemas")
+    assert next(p for p in citi if p.id == "stridi").teksts == "Strīdus risina Pārdevējs un Pircējs."
+    assert [p.numurs for p in citi[:3]] == ["3.1", "3.2", "3.3"]
+
+
+def test_definicijas_tabula_turp_un_atpakal():
+    defin = definicija(None, "cirsmas_pirkums")
+    assert no_tabulas(defin, uz_tabulu(defin))["sadalas"] == defin["sadalas"]
+
+
+def test_json():
+    d = _dati(2)
+    assert LigumaDati.no_json(d.uz_json()) == d
