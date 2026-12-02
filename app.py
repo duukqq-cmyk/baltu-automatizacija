@@ -3,7 +3,7 @@
 Palaišana:  streamlit run app.py
 Sākuma logā izvēlies moduli:
   1) Meža inventarizācijas analīze (cirsmas vērtības aprēķins)
-  2) Līgumu datu izvilkšana
+  2) Līgumi — sagatavošana no formas (Cirsmas pirkuma līgums, akts, izziņa) un datu izvilkšana no PDF
   3) Leadu atskaites no monday.com
   4) ĢIS karte — cirsmu atzīmēšana, mērījumi un pārrēķins (beta)
   + Cenrādis (kopīgas cenas, sortimenti, izdevumi, noteikumi) un Saglabātie priekšvērtējumi
@@ -28,7 +28,7 @@ elif parole_ieslegta():
     prasit_paroli()  # pagaidu kopīgā parole, kamēr nav iestatīta [auth]
 
 NOSAUKUMI = {"sakums": "Sākums", "mezs": "Meža inventarizācija", "saglabatie": "Saglabātie",
-             "cenradis": "Cenrādis", "ligumi": "Līgumu datu izvilkšana", "atskaites": "Atskaites",
+             "cenradis": "Cenrādis", "ligumi": "Līgumi", "atskaites": "Atskaites",
              "karte": "Karte (beta)"}
 lapas = {atsl: st.Page(SADALAS[atsl][2], title=NOSAUKUMI[atsl], icon=nav(atsl), default=atsl == "sakums")
          for atsl in NOSAUKUMI}

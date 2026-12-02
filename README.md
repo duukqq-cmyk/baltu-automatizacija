@@ -64,6 +64,21 @@ ar ⚙️ var ieslēgt vērtības (kopā / cirsmas / biomasas, €/ha, €/m³),
 un sadalījumu pa sugām. **Vērtība pēc sortimentiem**: uzmērītie kubi (Resnā/Vidējā/Tievā/P.malka/Malka)
 → sortimenti × Cenrāža cenas − izdevumi − peļņas rezerve, salīdzinājums ar Mežvērtes vērtību. Brīdina par dublikātiem un nesakrītošām PDF kontrolsummām; CSV eksports.
 
+## 📝 Līgumi — sagatavošana no formas
+
+Sadaļa **Līgumi** (`views/ligumi.py`) — trīs režīmi: *Sagatavot līgumu*, *Sagataves un rekvizīti*,
+*Datu izvilkšana no PDF* (iepriekšējā līgumu lapa).
+
+- **Cirsmas pirkuma līgums** (`ligumu_gen/`): forma → Word līgums ar 2. pielikumu (pieņemšanas-nodošanas akts)
+  + iepirkuma akts un izziņa (Excel) katram pārdevējam; PDF, ja serverī ir LibreOffice.
+- Viens vai vairāki pārdevēji — *Pārdevējs/Pārdevēji* un locījumi mainās automātiski; summas, IIN
+  (no summas − 25 % izdevumi, 10 %), rokas nauda un pārskaitāmā summa katram pārdevējam; summas vārdiem.
+- Mainīgie punkti — varianti (piem., kas saskaņo krautuves; e-paraksts / klātienē), punktu izlaišana,
+  teksta labošana tikai šim līgumam un papildu punkti.
+- Punktu teksti, varianti, Pircēja rekvizīti un pārstāvji glabājas datubāzē (ar vēsturi), nevis repozitorijā.
+  Word noformējums — `dati/ligumu_sagataves/cirsmas_pirkuma_ligums.docx` ({{marķieri}}, sk. `ligumu_gen/docx_gen.py`).
+- Personas dati serverī netiek saglabāti; melnrakstu var lejupielādēt kā .json un atvērt vēlāk.
+
 ## Palaišana
 
 ```bash

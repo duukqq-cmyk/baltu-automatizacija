@@ -14,10 +14,10 @@ KARTITES: list[tuple[str, str, str, str]] = [
      "Augšupielādē inventarizācijas PDF — katram nogabalam nosaka cirtes veidu, aprēķina apjomu "
      "pa sugām un sortimentiem un maksimālo cirsmas iegādes summu.",
      "gala atskaite ekrānā, PDF un Excel; saglabājama pēc kadastra nr."),
-    ("ligumi", "Līgumu datu izvilkšana",
-     "Augšupielādē vienu vai vairākus PDF līgumus — izvelk puses, summas, datumus, termiņus un "
-     "īpašos nosacījumus, ar brīdinājumiem šaubīgiem laukiem.",
-     "datu tabula, Excel fails un e-pasta kopsavilkums."),
+    ("ligumi", "Līgumi",
+     "Sagatavo Cirsmas pirkuma līgumu no formas — ar vienu vai vairākiem pārdevējiem, punktu variantiem "
+     "un IIN aprēķinu. Kā arī datu izvilkšana no PDF līgumiem.",
+     "Word līgums ar aktu, iepirkuma akts un izziņa (Excel)."),
     ("atskaites", "Atskaites",
      "Savāc datus no iepirkumu agentu monday.com boardiem, apvieno tos leados "
      "(1 kadastra nr. = 1 lead) un aprēķina piltuves metrikus.",
