@@ -256,26 +256,26 @@ def lapa() -> None:
     # 1. Līgums
     with st.container(border=True):
         st.markdown("#### :material/contract: Līgums")
-        k1, k2, k3 = st.columns([2, 2, 2])
+        k1, k2, k3 = st.columns(3, vertical_alignment="bottom")
         k1.selectbox("Līguma veids", [defin["nosaukums"]], disabled=True,
                      help="Pārējos līguma veidus pievienosim pēc šī parauga.")
         ss.setdefault("lg_e_paraksts", True)
-        k2.radio("Parakstīšana", [True, False], key="lg_e_paraksts", horizontal=True,
-                 format_func=lambda x: "E-paraksts" if x else "Klātienē")
+        k2.selectbox("Parakstīšana", [True, False], key="lg_e_paraksts",
+                     format_func=lambda x: "E-paraksts" if x else "Klātienē (ar roku)")
         if not ss.lg_e_paraksts:
             ss.setdefault("lg_datums", date.today())
             k3.date_input("Līguma datums", key="lg_datums", format="DD.MM.YYYY")
         if parst:
-            k1, k2 = st.columns(2)
+            k1, k2 = st.columns(2, vertical_alignment="bottom")
             ss.setdefault("lg_parstavis", 0)
             if ss.lg_parstavis >= len(parst):
                 ss.lg_parstavis = 0
             k1.selectbox("Pircēja pārstāvis līgumā", range(len(parst)), key="lg_parstavis",
                          format_func=lambda i: parst[i]["nosaukums"])
             ss.lg_parakstitaji = [i for i in ss.get("lg_parakstitaji", []) if i < len(parst)]
-            k2.multiselect("Paraksta Pircēja vārdā (ja atšķiras)", range(len(parst)), key="lg_parakstitaji",
+            k2.multiselect("Paraksta Pircēja vārdā", range(len(parst)), key="lg_parakstitaji",
                            format_func=lambda i: parst[i].get("paraksta_vards") or parst[i]["nosaukums"],
-                           help="Tukšs — paraksta izvēlētais pārstāvis.")
+                           help="Tukšs — paraksta izvēlētais pārstāvis. Izvēlies, ja paraksta cits vai vairāki.")
         else:
             st.warning("Nav ievadīts neviens Pircēja pārstāvis — pievieno *Sagataves un rekvizīti → Rekvizīti*.")
 
@@ -301,16 +301,17 @@ def lapa() -> None:
     # 3. Īpašums un cirsma
     with st.container(border=True):
         st.markdown("#### :material/forest: Nekustamais īpašums un cirsma")
-        k1, k2, k3, k4 = st.columns(4)
+        k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
         k1.text_input("Īpašuma nosaukums", key="lg_ipasuma_nosaukums", placeholder="Mežpurvi")
         k2.text_input("Pagasts", key="lg_pagasts", placeholder="bez vārda “pagasts”")
         k3.text_input("Novads", key="lg_novads", placeholder="bez vārda “novads”")
         k4.text_input("Kadastra Nr.", key="lg_kadastra_nr")
-        k1, k2, k3, k4 = st.columns(4)
-        k1.text_input("Zemesgrāmatas pagasts", key="lg_zg_pagasts", placeholder=ss.get("lg_pagasts") or "= pagasts")
-        k2.text_input("Zemesgrāmatas nodalījuma Nr.", key="lg_zg_nodalijums")
+        k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
+        k1.text_input("ZG pagasts", key="lg_zg_pagasts", placeholder=ss.get("lg_pagasts") or "= pagasts",
+                      help="Zemesgrāmatas pagasts; tukšs — tas pats, kas īpašuma pagasts.")
+        k2.text_input("ZG nodalījuma Nr.", key="lg_zg_nodalijums", help="Zemesgrāmatas nodalījuma Nr.")
         k3.text_input("Virsmežniecība", key="lg_virsmeznieciba", placeholder="bez vārda “virsmežniecība”")
-        k4.text_input("Virsmežniecības nodaļa", key="lg_nodala")
+        k4.text_input("Nodaļa", key="lg_nodala", help="Virsmežniecības nodaļa")
         st.markdown("**Ciršanas apliecinājumi**")
         apl = _tabula("lgt_apl", {
             "Izdots": st.column_config.DateColumn(format="DD.MM.YYYY"),
@@ -328,13 +329,16 @@ def lapa() -> None:
     # 4. Samaksa
     with st.container(border=True):
         st.markdown("#### :material/euro: Pirkuma maksa")
-        k1, k2, k3, k4 = st.columns(4)
+        k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
         for k, v in (("lg_summa", None), ("lg_termins", 10), ("lg_saskanojuma_dienas", 10),
                      ("lg_prieksliguma_datums", None)):
             ss.setdefault(k, v)
         k1.number_input("Pirkuma maksa, EUR", min_value=0.0, step=100.0, format="%.2f", key="lg_summa")
-        k2.number_input("Samaksas termiņš, darba dienas", min_value=1, max_value=90, key="lg_termins")
-        k3.toggle("Bija priekšlīgums (rokas nauda)", key="lg_prieksligums")
+        k2.number_input("Samaksas termiņš, d.d.", min_value=1, max_value=90, key="lg_termins",
+                        help="Darba dienas pēc līguma noslēgšanas (2.2. punkts).")
+        ss.setdefault("lg_prieksligums", False)
+        k3.selectbox("Priekšlīgums", [False, True], key="lg_prieksligums",
+                     format_func=lambda x: "Bija (rokas nauda)" if x else "Nebija")
         if ss.get("lg_prieksligums"):
             k4.date_input("Priekšlīguma datums", key="lg_prieksliguma_datums", format="DD.MM.YYYY")
             if len(ss.get("lgt_pardeveji", [])) <= 1:
@@ -343,18 +347,18 @@ def lapa() -> None:
     # 5. Citi
     with st.container(border=True):
         st.markdown("#### :material/handshake: Citi noteikumi un kontakti")
-        k1, k2, k3, k4 = st.columns(4)
-        k1.number_input("Saskaņojumu iesniegšana (3.6.), darba dienas", min_value=1, max_value=90,
-                        key="lg_saskanojuma_dienas")
+        k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
+        k1.number_input("Saskaņojumi (3.6.), d.d.", min_value=1, max_value=90, key="lg_saskanojuma_dienas",
+                        help="Darba dienas, kurās Pārdevējs iesniedz krautuvju/ceļu saskaņojumus (3.6. punkts).")
         try:
             if st.user.get("is_logged_in"):
                 ss.setdefault("lg_kontakts_vards", st.user.get("name") or "")
                 ss.setdefault("lg_kontakts_epasts", st.user.get("email") or "")
         except Exception:  # noqa: BLE001
             pass
-        k2.text_input("Pircēja kontaktpersona", key="lg_kontakts_vards")
-        k3.text_input("Tās tālrunis", key="lg_kontakts_talrunis")
-        k4.text_input("Tās e-pasts", key="lg_kontakts_epasts")
+        k2.text_input("Pircēja kontaktpersona", key="lg_kontakts_vards", help="3.17. punktā")
+        k3.text_input("Kontaktpersonas tālrunis", key="lg_kontakts_talrunis")
+        k4.text_input("Kontaktpersonas e-pasts", key="lg_kontakts_epasts")
 
     dati = _dati(defin)
     with st.expander(":material/format_list_numbered: Līguma punkti — varianti, izlaišana, labojumi un "

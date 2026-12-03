@@ -53,8 +53,8 @@ LAUKU_APRAKSTI = {
     "saskanojuma_dienas_vardiem": "Tās pašas dienas vārdiem",
     "eksemplari": "\"divos identiskos eksemplāros\" (pēc pušu skaita)",
     "prieksliguma_datums": "Priekšlīguma datums (dd.mm.gggg)",
-    "kontakts_vards": "Pircēja kontaktpersona", "kontakts_talrunis": "Tās tālrunis",
-    "kontakts_epasts": "Tās e-pasts",
+    "kontakts_vards": "Pircēja kontaktpersona", "kontakts_talrunis": "Kontaktpersonas tālrunis",
+    "kontakts_epasts": "Kontaktpersonas e-pasts",
     "f_nosaukums": "Pircēja nosaukums", "f_reg_nr": "Pircēja reģ. Nr.", "f_adrese": "Pircēja adrese",
     "parstavja_teksts": "Pircēja pārstāvja teksts (\"tās valdes locekļa … personā …\")",
     # viena pārdevēja lauki (pārdevēju teikumos, samaksā un kontaktos)
