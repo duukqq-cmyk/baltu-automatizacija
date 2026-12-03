@@ -11,7 +11,7 @@ from views import ligumi_izvilksana, ligumi_sagatavosana, ligumi_sagataves
 REZIMI = {
     "sagatavot": ":material/edit_document: Sagatavot līgumu",
     "sagataves": ":material/tune: Sagataves un rekvizīti",
-    "izvilkt": ":material/upload_file: Datu izvilkšana no PDF",
+    "izvilkt": ":material/upload_file: Datu izvilkšana no PDF / Word",
 }
 
 ss = st.session_state

@@ -23,6 +23,7 @@ import copy
 
 ATSLEGA_DEFINICIJAS = "ligumi_definicijas"
 ATSLEGA_REKVIZITI = "ligumi_rekviziti"
+ATSLEGA_WORD = "ligumi_word_sagataves"   # {līguma veids: base64 .docx} — augšupielādēta Word sagatave
 
 CIRTES_VEIDI = [
     "Kailcirte", "Kailcirte pēc caurmēra", "Izlases cirte", "Izlases cirte pēc caurmēra",

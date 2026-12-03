@@ -22,10 +22,11 @@ def _dross(nos: str) -> str:
     return nos[:60] or "ligums"
 
 
-def generet_paketi(defin: dict, dati: LigumaDati, rekv: dict) -> dict[str, bytes]:
+def generet_paketi(defin: dict, dati: LigumaDati, rekv: dict,
+                   word_sagatave: bytes | None = None) -> dict[str, bytes]:
     sag = sagatavot(defin, dati, rekv)
     pamats = _dross(dati.ipasuma_nosaukums or dati.kadastra_nr or "ligums")
-    faili = {f"Cirsmas_pirkuma_ligums_{pamats}.docx": docx_gen.generet_ligumu(defin, dati, rekv, sag)}
+    faili = {f"Cirsmas_pirkuma_ligums_{pamats}.docx": docx_gen.generet_ligumu(defin, dati, rekv, sag, word_sagatave)}
     parst = rekv.get("parstavji") or []
     idx = (dati.parakstitaji or [dati.parstavis])[0]
     paraksta_vards = parst[idx].get("paraksta_vards", "") if 0 <= idx < len(parst) else ""

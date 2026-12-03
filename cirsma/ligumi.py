@@ -37,7 +37,27 @@ class LigumaDati:
     piezimes: list[str] = field(default_factory=list)  # validācijas brīdinājumi
 
 
+def _teksts_no_docx(cels: str) -> str:
+    """Word teksts dokumenta secībā — rindkopas un tabulu rindas (šūnas atdalītas ar " | ")."""
+    import docx  # noqa: PLC0415
+    from docx.oxml.ns import qn  # noqa: PLC0415
+
+    d = docx.Document(cels)
+    rindas = []
+    for el in d.element.body.iterchildren():
+        if el.tag == qn("w:p"):
+            rindas.append("".join(t.text or "" for t in el.iter(qn("w:t"))))
+        elif el.tag == qn("w:tbl"):
+            for tr in el.iter(qn("w:tr")):
+                sunas = ["".join(t.text or "" for t in tc.iter(qn("w:t"))).strip() for tc in tr.iter(qn("w:tc"))]
+                rindas.append(" | ".join(dict.fromkeys(x for x in sunas if x)))
+    return "\n".join(rindas)
+
+
 def _teksts_no_pdf(pdf_cels: str) -> str:
+    """Līguma teksts no PDF vai Word (.docx) faila (pēc paplašinājuma)."""
+    if pdf_cels.lower().endswith(".docx"):
+        return _teksts_no_docx(pdf_cels)
     with pdfplumber.open(pdf_cels) as pdf:
         return "\n".join(page.extract_text() or "" for page in pdf.pages)
 
@@ -99,11 +119,11 @@ def _atrast_summu(teksts: str) -> tuple[float | None, str | None]:
             summa = _naudas_summa(m.group(1).strip(" ."))
         except ValueError:
             continue
-        konteksts = teksts[max(0, m.start() - 90):m.start()].replace("\n", " ").lower()
+        konteksts = teksts[max(0, m.start() - 160):m.start()].replace("\n", " ").lower()
         kandidati.append((summa, konteksts))
     if not kandidati:
         return None, None
-    ATSLEGVARDI = ("līguma summa", "pirkuma maksa", "kopējā summa", "nomas maksa", "cena")
+    ATSLEGVARDI = ("līguma summa", "pirkuma summa", "pirkuma maksa", "kopējā summa", "nomas maksa", "cena")
     for summa, konteksts in kandidati:
         for v in ATSLEGVARDI:
             if v in konteksts:
@@ -147,7 +167,7 @@ def ekstrakcija_regex(pdf_cels: str, fails: str | None = None) -> LigumaDati:
     teksts = _teksts_no_pdf(pdf_cels)
     d = LigumaDati(fails=fails or pdf_cels)
     if len(teksts.strip()) < 100:
-        d.piezimes.append("PDF satur maz teksta — iespējams, skenēts dokuments (vajag OCR)")
+        d.piezimes.append("Failā ir maz teksta — iespējams, skenēts dokuments (vajag OCR)")
         return d
 
     d.liguma_veids = _liguma_veids(teksts)

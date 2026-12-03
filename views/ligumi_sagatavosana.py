@@ -17,7 +17,7 @@ from ligumu_gen.definicija import LAUKU_APRAKSTI
 from ligumu_gen.modelis import (
     Apliecinajums, CirsmasRinda, LigumaDati, Pardevejs, bridinajumi, izveletais_variants, sagatavot,
 )
-from views.ligumi_sagataves import ieladet
+from views.ligumi_sagataves import ieladet, word_sagatave
 
 ss = st.session_state
 AUTO = "Automātiski"
@@ -385,7 +385,7 @@ def lapa() -> None:
                          help="Vajag LibreOffice serverī." if not pdf_pieejams() else None)
     if k1.button(":material/description: Sagatavot dokumentus", type="primary", use_container_width=True):
         with st.spinner("Sagatavoju dokumentus…"):
-            faili = generet_paketi(defin, dati, rekv)
+            faili = generet_paketi(defin, dati, rekv, word_sagatave(defin["id"]))
             if ar_pdf:
                 faili.update(uz_pdf(faili))
         ss.lgr_faili = faili

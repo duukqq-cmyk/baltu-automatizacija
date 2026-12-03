@@ -138,3 +138,37 @@ def test_definicijas_tabula_turp_un_atpakal():
 def test_json():
     d = _dati(2)
     assert LigumaDati.no_json(d.uz_json()) == d
+
+
+def test_word_sagatave_parbaude_un_augsupladeta():
+    from ligumu_gen.docx_gen import SAGATAVJU_MAPE, parbaudit_sagatavi
+    defin = definicija(None, "cirsmas_pirkums")
+    with open(os.path.join(SAGATAVJU_MAPE, defin["sagatave"]), "rb") as f:
+        orig = f.read()
+    assert parbaudit_sagatavi(orig, defin) == []
+    assert parbaudit_sagatavi(b"nav word", defin)
+    # sagatave bez paraksta marķiera -> kļūda
+    d = docx.Document(io.BytesIO(orig))
+    for p in d.paragraphs:
+        if "{{#paraksti}}" in p.text:
+            p._p.getparent().remove(p._p)
+    d.paragraphs[0].insert_paragraph_before("MANA GALVENE")
+    buf = io.BytesIO()
+    d.save(buf)
+    assert any("#paraksti" in k for k in parbaudit_sagatavi(buf.getvalue(), defin))
+    # derīga mainīta sagatave tiek izmantota
+    d = docx.Document(io.BytesIO(orig))
+    d.paragraphs[0].insert_paragraph_before("MANA GALVENE")
+    buf = io.BytesIO()
+    d.save(buf)
+    faili = generet_paketi(defin, _dati(), REKV, buf.getvalue())
+    assert "MANA GALVENE" in _docx_teksts(next(b for k, b in faili.items() if k.endswith(".docx")))
+
+
+def test_izvilksana_no_word(tmp_path):
+    from cirsma.ligumi import ekstrakcija_regex
+    faili = generet_paketi(definicija(None, "cirsmas_pirkums"), _dati(), REKV)
+    cels = tmp_path / "ligums.docx"
+    cels.write_bytes(next(b for k, b in faili.items() if k.endswith(".docx")))
+    d = ekstrakcija_regex(str(cels), "ligums.docx")
+    assert d.summa_eur == 1000

@@ -4,17 +4,21 @@ Glabājas datubāzes iestatījumos (ar izmaiņu vēsturi), nevis repozitorijā.
 """
 from __future__ import annotations
 
+import base64
 import copy
 import os
+from datetime import date
 
 import pandas as pd
 import streamlit as st
 
 from ligumu_gen.definicija import (
-    ATSLEGA_DEFINICIJAS, ATSLEGA_REKVIZITI, LAUKU_APRAKSTI, NOKLUSETAS_DEFINICIJAS, NOSACIJUMI,
+    ATSLEGA_DEFINICIJAS, ATSLEGA_REKVIZITI, ATSLEGA_WORD, LAUKU_APRAKSTI, NOKLUSETAS_DEFINICIJAS, NOSACIJUMI,
     TABULAS_KOLONNAS, definicija, no_tabulas, rekviziti, uz_tabulu,
 )
-from ligumu_gen.docx_gen import SAGATAVJU_MAPE
+from ligumu_gen import generet_paketi
+from ligumu_gen.docx_gen import SAGATAVJU_MAPE, parbaudit_sagatavi
+from ligumu_gen.modelis import CirsmasRinda, LigumaDati, Pardevejs
 from views.kopigi import glabatuve, lietotajs
 
 
@@ -27,6 +31,12 @@ def _autors() -> str | None:
     return lietotajs()
 
 
+def word_sagatave(defin_id: str) -> bytes | None:
+    """Augšupielādētā Word sagatave (ja ir), citādi None — tad lieto noklusēto no repozitorija."""
+    ieladet()
+    return (st.session_state.get("ligumi_word") or {}).get(defin_id)
+
+
 def ieladet() -> tuple[dict, dict]:
     """(visas definīcijas {id: def}, rekvizīti) — no datubāzes vai noklusējumi. Kešots sesijā."""
     ss = st.session_state
@@ -37,8 +47,10 @@ def ieladet() -> tuple[dict, dict]:
         saglabatas = (d or {}).get("vertiba") or {}
         ss.ligumi_def = {k: definicija(saglabatas, k) for k in NOKLUSETAS_DEFINICIJAS}
         ss.ligumi_rekv = rekviziti((r or {}).get("vertiba"))
+        w = g.iestatijums(ATSLEGA_WORD) if g else None
+        ss.ligumi_word = {k: base64.b64decode(v) for k, v in ((w or {}).get("vertiba") or {}).items() if v}
         ss.ligumi_def_meta = {k: (x or {}).get("mainits") and f"{x['mainits'][:16].replace('T', ' ')} · "
-                              f"{x.get('autors') or '—'}" for k, x in (("def", d), ("rekv", r))}
+                              f"{x.get('autors') or '—'}" for k, x in (("def", d), ("rekv", r), ("word", w))}
     return ss.ligumi_def, ss.ligumi_rekv
 
 
@@ -48,7 +60,7 @@ def _saglabat(atslega: str, vertiba) -> bool:
         st.error("Datubāze nav pieejama — nevar saglabāt.")
         return False
     g.saglabat_iestatijumu(atslega, vertiba, _autors())
-    for k in ("ligumi_def", "ligumi_rekv", "ligumi_def_meta"):
+    for k in ("ligumi_def", "ligumi_rekv", "ligumi_def_meta", "ligumi_word"):
         st.session_state.pop(k, None)
     st.session_state.ligumi_red_v = st.session_state.get("ligumi_red_v", 0) + 1  # redaktori no jauna
     return True
@@ -185,10 +197,67 @@ def lapa() -> None:
             st.caption(f"Pēdējās izmaiņas: {meta['rekv']}")
         _rekvizitu_redaktors(rekv)
     with cilnes[2]:
-        st.caption("Word sagatave nosaka noformējumu (fonts, atkāpes, numerācija, tabulas, 2. pielikums). "
-                   "Punktu teksti tajā ir {{marķieri}} — tos aizpilda no cilnes *Punktu teksti*.")
-        for d in visas.values():
-            cels = os.path.join(SAGATAVJU_MAPE, d["sagatave"])
-            if os.path.exists(cels):
-                with open(cels, "rb") as f:
-                    st.download_button(f":material/download: {d['sagatave']}", f.read(), file_name=d["sagatave"])
+        _word_cilne(visas, rekv, meta)
+
+
+def _word_cilne(visas: dict, rekv: dict, meta: dict) -> None:
+    st.caption("Word sagatave nosaka līguma noformējumu: fonti, atkāpes, galvene/kājene, logo, numerācija, "
+               "tabulas un 2. pielikuma (akta) teksts. Punktu teksti tajā ir **{{marķieri}}** — tos aizpilda "
+               "no cilnes *Punktu teksti*.")
+    with st.expander(":material/help: Kā labot Word sagatavi"):
+        st.markdown(
+            "1. Lejupielādē pašreizējo sagatavi un atver to Word.\n"
+            "2. Maini noformējumu vai nemainīgo tekstu (piem., 2. pielikumu, virsrakstus, galveni).\n"
+            "3. **Neizdzēs rindkopas ar `{{…}}` marķieriem** — tajās ievieto līguma datus un punktus. "
+            "Marķiera rindkopas formatējums (fonts, atkāpe, numerācija) tiek piemērots ievietotajam tekstam.\n"
+            "4. Saglabā kā .docx un augšupielādē šeit. Sistēma pārbauda marķierus un uztaisa izmēģinājuma "
+            "līgumu; ja kaut kas trūkst, sagatave netiek saglabāta.\n\n"
+            "Svarīgākie marķieri: `{{puses_pardeveji}}`, `{{puses_pircejs}}`, `{{punkts:prieksmets:0}}`, "
+            "`{{#punkti:prieksmets}}`, `{{#punkti:samaksa}}`, `{{#punkti:citi}}`, `{{#apakspunkts}}`, "
+            "`{{#turpinajums}}`, `{{#rinda:cirsmas}}` (cirsmu tabulas rinda), `{{#paraksti}}`, "
+            "`{{#akts_rekviziti}}`, `{{#rinda:akts}}`, `{{?e}}` (tikai e-parakstam).")
+    for did, d in visas.items():
+        st.markdown(f"**{d['nosaukums']}**")
+        augsupladeta = word_sagatave(did)
+        noklusetais_cels = os.path.join(SAGATAVJU_MAPE, d["sagatave"])
+        with open(noklusetais_cels, "rb") as f:
+            nokluseta = f.read()
+        if augsupladeta:
+            st.caption(f":material/check_circle: Lieto augšupielādēto sagatavi ({meta.get('word') or ''}).")
+        else:
+            st.caption("Lieto sākotnējo sagatavi (no Simonas parauga).")
+        k1, k2, k3 = st.columns(3, vertical_alignment="bottom")
+        k1.download_button(":material/download: Lejupielādēt pašreizējo", augsupladeta or nokluseta,
+                           file_name=d["sagatave"], use_container_width=True, key=f"lgw_lej_{did}",
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        if augsupladeta:
+            k2.download_button(":material/history: Lejupielādēt sākotnējo", nokluseta, file_name=d["sagatave"],
+                               use_container_width=True, key=f"lgw_sak_{did}")
+            if k3.button(":material/restart_alt: Atjaunot sākotnējo", use_container_width=True, key=f"lgw_atj_{did}"):
+                jaunas = {k: base64.b64encode(v).decode() for k, v in (st.session_state.get("ligumi_word") or {}).items()
+                          if k != did}
+                if _saglabat(ATSLEGA_WORD, jaunas):
+                    st.rerun()
+        fails = st.file_uploader("Augšupielādēt jaunu Word sagatavi (.docx)", type="docx",
+                                 key=f"lgw_aug_{did}_{st.session_state.get('ligumi_red_v', 0)}")
+        if fails is not None:
+            baiti = fails.getvalue()
+            kludas = parbaudit_sagatavi(baiti, d)
+            if not kludas:
+                try:  # izmēģinājuma līgums ar parauga datiem
+                    generet_paketi(d, LigumaDati(
+                        pardeveji=[Pardevejs(vards="Pārbaude", summa=None)], summa=1000, datums=date.today(),
+                        cirsmas=[CirsmasRinda("1", "1", "1", "Kailcirte", 1.0)]), rekv, baiti)
+                except Exception as e:  # noqa: BLE001
+                    kludas.append(f"Ar šo sagatavi neizdevās izveidot līgumu: {e}")
+            if kludas:
+                st.error("Sagatave netika saglabāta:\n\n" + "\n".join(f"- {k}" for k in kludas))
+            elif st.button(f":material/save: Saglabāt „{fails.name}” kā sagatavi", type="primary",
+                           key=f"lgw_sagl_{did}"):
+                jaunas = {k: base64.b64encode(v).decode() for k, v in (st.session_state.get("ligumi_word") or {}).items()}
+                jaunas[did] = base64.b64encode(baiti).decode()
+                if _saglabat(ATSLEGA_WORD, jaunas):
+                    st.success("Word sagatave saglabāta — jaunie līgumi tiks veidoti pēc tās.")
+                    st.rerun()
+            else:
+                st.success("Sagatave ir derīga — vari saglabāt.")

@@ -1,4 +1,4 @@
-"""Līgumi → Datu izvilkšana no PDF (iepriekšējā "Līgumu datu izvilkšana" lapa, nemainīta loģika)."""
+"""Līgumi → Datu izvilkšana no PDF un Word (.docx) līgumiem."""
 from __future__ import annotations
 
 import dataclasses
@@ -15,7 +15,7 @@ from views.kopigi import faili_uz_json, saglabasanas_bloks
 
 def lapa() -> None:
     st.caption(
-        "Augšupielādē vienu vai vairākus PDF līgumus — sistēma izvelk puses, summas, "
+        "Augšupielādē vienu vai vairākus PDF vai Word līgumus — sistēma izvelk puses, summas, "
         "datumus, termiņus un īpašos nosacījumus. Lauki, par kuriem sistēma nav droša, "
         "tiek marķēti ar ⚠ manuālai pārbaudei."
     )
@@ -28,7 +28,7 @@ def lapa() -> None:
 
     ss = st.session_state
     augsupladeti = st.file_uploader(
-        "Līgumu PDF faili", type="pdf", accept_multiple_files=True,
+        "Līgumu faili (PDF vai Word)", type=["pdf", "docx"], accept_multiple_files=True,
         help="Paraugi: dati/ligumi/paraugs_pirkuma_ligums.pdf un paraugs_nomas_ligums.pdf",
     )
     if augsupladeti:
@@ -43,12 +43,13 @@ def lapa() -> None:
             ss.pop("pv_ielad_ligumi", None)
             st.rerun()
     else:
-        st.info(":material/upload: Augšupielādē vienu vai vairākus PDF līgumus (paraugi mapē `dati/ligumi/`).")
+        st.info(":material/upload: Augšupielādē vienu vai vairākus PDF vai Word (.docx) līgumus (paraugi mapē `dati/ligumi/`).")
         return
 
     rezultati = []
     for nosaukums, baiti in faili:
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+        pap = ".docx" if nosaukums.lower().endswith(".docx") else ".pdf"
+        with tempfile.NamedTemporaryFile(suffix=pap, delete=False) as tmp:
             tmp.write(baiti)
             cels = tmp.name
         try:

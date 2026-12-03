@@ -102,6 +102,28 @@ def _skaitlis(x) -> str:
         return str(x)
 
 
+OBLIGATIE_MARKIERI = ["{{puses_pardeveji}}", "{{puses_pircejs}}", "{{#apakspunkts}}", "{{#turpinajums}}",
+                      "{{#paraksti}}"]
+
+
+def parbaudit_sagatavi(sagatave: bytes, defin: dict) -> list[str]:
+    """Kļūdas augšupielādētā Word sagatavē (trūkstošie marķieri). Tukšs saraksts — der."""
+    try:
+        doc = docx.Document(io.BytesIO(sagatave))
+    except Exception as e:  # noqa: BLE001
+        return [f"Fails nav nolasāms kā Word (.docx) dokuments: {e}"]
+    teksts = "\n".join(_p_teksts(p) for p in _visas_rindkopas(doc))
+    vajag = list(OBLIGATIE_MARKIERI)
+    for s in defin["sadalas"]:
+        vajag.append("{{#punkti:%s}}" % s["id"])
+    vajag.append("{{punkts:%s:0}}" % defin["sadalas"][0]["id"])
+    kludas = [f"Trūkst marķiera {m}" for m in vajag if m not in teksts]
+    for m in ("{{#rinda:cirsmas}}",):
+        if m not in teksts:
+            kludas.append(f"Trūkst cirsmu tabulas marķiera {m}")
+    return kludas
+
+
 # --- galvenā funkcija ----------------------------------------------------------------
 def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
                    sagatave: bytes | str | None = None) -> bytes:
