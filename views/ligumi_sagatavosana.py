@@ -328,12 +328,12 @@ def lapa() -> None:
 
     # 4. Samaksa
     with st.container(border=True):
-        st.markdown("#### :material/euro: Pirkuma maksa")
+        st.markdown("#### :material/euro: Pirkuma summa")
         k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
         for k, v in (("lg_summa", None), ("lg_termins", 10), ("lg_saskanojuma_dienas", 10),
                      ("lg_prieksliguma_datums", None)):
             ss.setdefault(k, v)
-        k1.number_input("Pirkuma maksa, EUR", min_value=0.0, step=100.0, format="%.2f", key="lg_summa")
+        k1.number_input("Pirkuma summa, EUR", min_value=0.0, step=100.0, format="%.2f", key="lg_summa")
         k2.number_input("Samaksas termiņš, d.d.", min_value=1, max_value=90, key="lg_termins",
                         help="Darba dienas pēc līguma noslēgšanas (2.2. punkts).")
         ss.setdefault("lg_prieksligums", False)

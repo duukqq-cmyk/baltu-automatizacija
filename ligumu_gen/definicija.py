@@ -47,7 +47,7 @@ LAUKU_APRAKSTI = {
     "zg_pagasts": "Zemesgrāmatas pagasts", "zg_nodalijums": "Zemesgrāmatas nodalījuma Nr.",
     "virsmeznieciba": "Virsmežniecība", "nodala": "Virsmežniecības nodaļa",
     "apliecinajumi": "Apliecinājumi (datums + Nr., sagatavots automātiski)",
-    "summa": "Pirkuma maksa EUR (12 345,00)", "summa_vardiem": "Pirkuma maksa vārdiem",
+    "summa": "Pirkuma summa EUR (12 345,00)", "summa_vardiem": "Pirkuma summa vārdiem",
     "termins": "Samaksas termiņš darba dienās", "termins_vardiem": "Termiņš vārdiem",
     "saskanojuma_dienas": "Dienas saskaņojumu iesniegšanai (3.6.)",
     "saskanojuma_dienas_vardiem": "Tās pašas dienas vārdiem",
@@ -121,16 +121,16 @@ CIRSMAS_PIRKUMS: dict = {
                 "nevienam citam atsavināti, nav ieķīlāti un nav apgrūtināti ar parādiem un par tiem "
                 "nepastāv strīds."}]},
         ]},
-        {"id": "samaksa", "virsraksts": "Pirkuma maksa un samaksas kārtība", "punkti": [
+        {"id": "samaksa", "virsraksts": "Pirkuma summa un samaksas kārtība", "punkti": [
             {"id": "summa", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "Saskaņā ar Pušu vienošanos **līguma summa** par augoša meža izstrādes tiesībām un Cirsmā "
                 "iegūtajiem kokmateriāliem tiek noteikta **{summa} EUR** ({summa_vardiem}), turpmāk – "
-                "Pirkuma maksa."}]},
+                "Pirkuma summa."}]},
             {"id": "kartiba", "tips": "samaksa", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Pirkuma maksu Pircējs samaksā šādā kārtībā:"}]},
+                "Pirkuma summu Pircējs samaksā šādā kārtībā:"}]},
             {"id": "vertiba", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "Puses apliecina, ka viņi labi apzinās pārdotās un nopirktās meža koksnes uz celma vērtību "
-                "un atsakās celt prasību par šī līguma atcelšanu vai Pirkuma maksas maiņu nesamērīgu "
+                "un atsakās celt prasību par šī līguma atcelšanu vai Pirkuma summas maiņu nesamērīgu "
                 "zaudējumu dēļ, saskaņā ar LR Civillikuma 2042.- 2046.pantiem."}]},
         ]},
         {"id": "citi", "virsraksts": "Citi noteikumi", "punkti": [
@@ -139,7 +139,7 @@ CIRSMAS_PIRKUMS: dict = {
                 "{pret Pārdevēju} nekādas pretenzijas sakarā ar Cirsmai piemītošajiem apslēptajiem "
                 "trūkumiem."}]},
             {"id": "tiesibas", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Pirkuma maksas samaksas brīdī Pircējs iegūst neierobežotas augošu koku izstrādes tiesības "
+                "Pirkuma summas samaksas brīdī Pircējs iegūst neierobežotas augošu koku izstrādes tiesības "
                 "Cirsmā un īpašuma tiesības uz izstrādātajiem kokiem saskaņā ar Cirsmas ciršanas "
                 "Apliecinājumiem."}]},
             {"id": "tresas_personas", "varianti": [{"nosaukums": "Standarta", "teksts":

@@ -20,7 +20,7 @@ class Pardevejs:
     epasts: str = ""
     banka: str = ""
     konts: str = ""
-    summa: float | None = None        # vairākiem pārdevējiem — katra daļa; vienam = Pirkuma maksa
+    summa: float | None = None        # vairākiem pārdevējiem — katra daļa; vienam = Pirkuma summa
     rokas_nauda: float = 0.0
     ietur_iin: bool = True
     akta_nr: str = ""
@@ -136,11 +136,11 @@ def bridinajumi(dati: LigumaDati, rekv: dict) -> list[str]:
     """Pārbaudes pirms ģenerēšanas (ģenerēt drīkst arī ar brīdinājumiem)."""
     b = []
     if not dati.summa:
-        b.append("Nav norādīta Pirkuma maksa.")
+        b.append("Nav norādīta Pirkuma summa.")
     if dati.daudzskaitlis:
         kopa = sum(T.noapalot(p.summa or 0) for p in dati.pardeveji)
         if dati.summa and abs(kopa - T.noapalot(dati.summa)) > 0.005:
-            b.append(f"Pārdevēju summu kopsumma ({T.eiro(kopa)} EUR) nesakrīt ar Pirkuma maksu "
+            b.append(f"Pārdevēju summu kopsumma ({T.eiro(kopa)} EUR) nesakrīt ar Pirkuma summu "
                      f"({T.eiro(dati.summa)} EUR).")
     for i, p in enumerate(dati.pardeveji, 1):
         kas = p.vards or f"{i}. pārdevējs"
