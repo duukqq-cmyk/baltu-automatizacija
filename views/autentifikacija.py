@@ -19,7 +19,9 @@ un Entra ID app reģistrācijas client_id / client_secret.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
+import time
 from typing import Iterable
 
 import streamlit as st
@@ -59,15 +61,68 @@ def parole_ieslegta() -> bool:
     return bool(_app_parole())
 
 
+PAROLES_SESIJA_SEK = 3600          # pēc paroles ievades pieteikšanās derīga 1 stundu
+_SIKFAILS = "baltu_parole"
+
+
+def paroles_zetons(parole: str, deriga_lidz: int) -> str:
+    """Parakstīts zetons "<derīgs līdz>.<hmac>" — sīkdatnei; paroles maiņa visus zetonus anulē."""
+    paraksts = hmac.new(parole.encode(), f"baltu:{deriga_lidz}".encode(), hashlib.sha256).hexdigest()
+    return f"{deriga_lidz}.{paraksts}"
+
+
+def zetons_derigs(zetons: str | None, parole: str, tagad: float | None = None) -> int | None:
+    """Atgriež derīguma beigu laiku (unix sek.), ja zetons ir īsts un nav beidzies; citādi None."""
+    try:
+        lidz_s, _ = (zetons or "").split(".", 1)
+        lidz = int(lidz_s)
+    except ValueError:
+        return None
+    if not parole or lidz <= (tagad if tagad is not None else time.time()):
+        return None
+    return lidz if hmac.compare_digest(zetons, paroles_zetons(parole, lidz)) else None
+
+
+def _sikfaila_zetons() -> str | None:
+    try:
+        return st.context.cookies.get(_SIKFAILS)
+    except Exception:  # noqa: BLE001 — vecāka Streamlit versija vai nav konteksta
+        return None
+
+
+def _ierakstit_sikfailu(zetons: str, max_age: int) -> None:
+    """Saglabā zetonu pārlūka sīkdatnē, lai pieteikšanās izdzīvo savienojuma pārrāvumu / lapas pārlādi."""
+    js = (f"<script>document.cookie = '{_SIKFAILS}={zetons}; Max-Age={max_age}; Path=/; SameSite=Lax'"
+          f" + (location.protocol === 'https:' ? '; Secure' : '');</script>")
+    try:
+        st.html(js, unsafe_allow_javascript=True)
+    except TypeError:  # Streamlit < 1.50
+        import streamlit.components.v1 as components
+        components.html(js.replace("document.cookie", "window.parent.document.cookie"), height=0)
+
+
 def prasit_paroli() -> None:
-    if st.session_state.get("_parole_ok"):
+    """Kopīgā parole; pēc ievades derīga PAROLES_SESIJA_SEK (arī pēc lapas pārlādes / savienojuma pārrāvuma)."""
+    ss = st.session_state
+    parole = _app_parole()
+    tagad = time.time()
+    lidz = ss.get("_parole_lidz")
+    if not lidz or lidz <= tagad:
+        lidz = zetons_derigs(_sikfaila_zetons(), parole, tagad)
+        if lidz:
+            ss["_parole_lidz"] = lidz
+    if lidz and lidz > tagad:
+        if ss.pop("_parole_jauns_zetons", None):
+            _ierakstit_sikfailu(paroles_zetons(parole, int(lidz)), int(lidz - tagad))
         return
+    ss.pop("_parole_lidz", None)
     st.title(":material/lock: Automatizācijas platforma")
     with st.form("parole"):
         ievade = st.text_input("Parole", type="password")
         if st.form_submit_button("Ieiet", type="primary"):
-            if hmac.compare_digest(ievade.encode(), _app_parole().encode()):
-                st.session_state["_parole_ok"] = True
+            if hmac.compare_digest(ievade.encode(), parole.encode()):
+                ss["_parole_lidz"] = int(tagad) + PAROLES_SESIJA_SEK
+                ss["_parole_jauns_zetons"] = True
                 st.rerun()
             st.error("Nepareiza parole.")
     st.stop()
