@@ -120,6 +120,10 @@ class Glabatuve:
                 "nosaukums TEXT, avots TEXT, izveidots TEXT NOT NULL, mainits TEXT NOT NULL, autors TEXT, "
                 f"kopsavilkums TEXT, dati TEXT NOT NULL, pdf_nosaukums TEXT, pdf {blob})",
                 "CREATE INDEX IF NOT EXISTS priekvertejumi_kadastrs ON priekvertejumi (kadastrs)",
+                # Līgumu sadaļa: sagatavoto līgumu melnraksti (formas dati), mapes pēc īpašuma
+                "CREATE TABLE IF NOT EXISTS ligumi (id TEXT PRIMARY KEY, veids TEXT NOT NULL, ipasums TEXT, "
+                "nosaukums TEXT, statuss TEXT, izveidots TEXT NOT NULL, mainits TEXT NOT NULL, autors TEXT, "
+                "dati TEXT NOT NULL)",
             ):
                 cur.execute(ddl)
 
@@ -192,6 +196,43 @@ class Glabatuve:
 
     def dzest_priekvertejumu(self, id_: str) -> None:
         self._izpildit("DELETE FROM priekvertejumi WHERE id = ?", (id_,))
+
+    # --- līgumi (Līgumu sadaļa) ---------------------------------------------
+    def saglabat_ligumu(self, *, veids: str, ipasums: str, nosaukums: str, statuss: str, dati: dict,
+                        autors: str | None = None, id_: str | None = None) -> str:
+        """Saglabā jaunu vai pārraksta esošu (id_) līguma melnrakstu; atgriež id."""
+        laiks = _tagad()
+        dati_t = json.dumps(dati, ensure_ascii=False)
+        if id_ and self._izpildit("SELECT 1 FROM ligumi WHERE id = ?", (id_,), viens=True):
+            self._izpildit("UPDATE ligumi SET veids = ?, ipasums = ?, nosaukums = ?, statuss = ?, mainits = ?, "
+                           "autors = ?, dati = ? WHERE id = ?",
+                           (veids, ipasums, nosaukums, statuss, laiks, autors, dati_t, id_))
+            return id_
+        id_ = id_ or uuid.uuid4().hex[:12]
+        self._izpildit("INSERT INTO ligumi (id, veids, ipasums, nosaukums, statuss, izveidots, mainits, autors, "
+                       "dati) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (id_, veids, ipasums, nosaukums, statuss, laiks, laiks, autors, dati_t))
+        return id_
+
+    def ligumu_saraksts(self, teksts: str = "", limits: int = 500) -> list[dict]:
+        """Līgumu saraksts bez datiem; meklē pēc īpašuma vai nosaukuma daļas."""
+        maska = f"%{teksts.strip()}%"
+        r = self._izpildit("SELECT id, veids, ipasums, nosaukums, statuss, izveidots, mainits, autors FROM ligumi "
+                           "WHERE COALESCE(ipasums, '') LIKE ? OR COALESCE(nosaukums, '') LIKE ? "
+                           "ORDER BY mainits DESC LIMIT ?", (maska, maska, limits), visi=True)
+        return [{"id": x[0], "veids": x[1], "ipasums": x[2], "nosaukums": x[3], "statuss": x[4],
+                 "izveidots": x[5], "mainits": x[6], "autors": x[7]} for x in r]
+
+    def ielasit_ligumu(self, id_: str) -> dict | None:
+        x = self._izpildit("SELECT id, veids, ipasums, nosaukums, statuss, izveidots, mainits, autors, dati "
+                           "FROM ligumi WHERE id = ?", (id_,), viens=True)
+        if not x:
+            return None
+        return {"id": x[0], "veids": x[1], "ipasums": x[2], "nosaukums": x[3], "statuss": x[4],
+                "izveidots": x[5], "mainits": x[6], "autors": x[7], "dati": json.loads(x[8])}
+
+    def dzest_ligumu(self, id_: str) -> None:
+        self._izpildit("DELETE FROM ligumi WHERE id = ?", (id_,))
 
 
 _GLABATUVE: Glabatuve | None = None

@@ -172,3 +172,40 @@ def test_izvilksana_no_word(tmp_path):
     cels.write_bytes(next(b for k, b in faili.items() if k.endswith(".docx")))
     d = ekstrakcija_regex(str(cels), "ligums.docx")
     assert d.summa_eur == 1000
+
+
+def test_juridiska_persona_un_pilnvarotais():
+    defin = definicija(None, "cirsmas_pirkums")
+    d = _dati()
+    d.pardeveji[0].parstavis, d.pardeveji[0].parstavja_kods = "Andris Bērziņš", "320000-00002"
+    d.pardeveji[0].parstavja_pamats = "2026.gada 1.decembra pilnvaras"
+    sag = sagatavot(defin, d, REKV)
+    assert "ko pārstāv pilnvarotā persona Andris Bērziņš" in sag.puses_pardeveji
+    assert "turpmāk – **Pārdevējs**" in sag.puses_pardeveji
+    d.pardeveji = [Pardevejs("SIA “Mežs”", tips="juridiska", reg_nr="40003000000", adrese="Rīga",
+                             parstavis="Jānis Kalns", parstavja_amats="valdes loceklis", parstavja_pamats="statūtu",
+                             ietur_iin=True, rokas_nauda=0)]
+    d.prieksligums = False
+    sag = sagatavot(defin, d, REKV)
+    assert "reģistrācijas Nr. 40003000000" in sag.puses_pardeveji and "valdes loceklis Jānis Kalns" in sag.puses_pardeveji
+    assert sag.maksajumi[0].iin == 0 and sag.maksajumi[0].atlikums == 1000
+    faili = generet_paketi(defin, d, REKV)
+    assert not any(k.startswith(("Iepirkuma_akts", "Izzina")) for k in faili)
+    assert "SIA “Mežs” vārdā" in _docx_teksts(next(b for k, b in faili.items() if k.endswith(".docx")))
+
+
+def test_apliecinajuma_pdf_pielikums():
+    import base64
+
+    from ligumu_gen.apliecinajums import ApliecinajumaDati, nolasit  # noqa: F401
+    # mazs PDF ar tekstu (bez ārējiem failiem)
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 280), "white").save(buf, format="PDF")
+    d = _dati()
+    d.pielikumi = [{"nosaukums": "apl.pdf", "b64": base64.b64encode(buf.getvalue()).decode()}]
+    faili = generet_paketi(definicija(None, "cirsmas_pirkums"), d, REKV)
+    assert "1_pielikums_apl.pdf" in faili
+    lig = docx.Document(io.BytesIO(next(b for k, b in faili.items() if k.endswith(".docx"))))
+    assert len(lig.inline_shapes) == 1
+    assert nolasit(buf.getvalue()).nr == ""

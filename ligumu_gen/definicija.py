@@ -59,7 +59,11 @@ LAUKU_APRAKSTI = {
     "f_nosaukums": "Pircēja nosaukums", "f_reg_nr": "Pircēja reģ. Nr.", "f_adrese": "Pircēja adrese",
     "parstavja_teksts": "Pircēja pārstāvja teksts (\"tās valdes locekļa … personā …\")",
     # viena pārdevēja lauki (pārdevēju teikumos, samaksā un kontaktos)
-    "vards": "Pārdevēja vārds, uzvārds", "personas_kods": "Personas kods",
+    "vards": "Pārdevēja vārds, uzvārds / nosaukums", "personas_kods": "Personas kods",
+    "reg_nr": "Reģistrācijas Nr. (juridiskai personai)",
+    "identifikators": "\"personas kods …\" vai \"reģ. Nr. …\"",
+    "parstavis": "Pārdevēja pārstāvis / pilnvarotā persona", "parstavja_kods": "Pārstāvja personas kods",
+    "parstavja_amats": "Pārstāvja amats (valdes loceklis …)", "parstavja_pamats": "Pārstāvības pamats",
     "adrese": "Dzīvesvietas adrese", "talrunis": "Tālrunis", "epasts": "E-pasts",
     "banka": "Banka", "konts": "Konta Nr.",
     "pardeveja_summa": "Šī pārdevēja summa EUR", "pardeveja_summa_vardiem": "Tā pati vārdiem",
@@ -77,16 +81,19 @@ CIRSMAS_PIRKUMS: dict = {
     "nosaukums": "Cirsmas pirkuma līgums",
     "sagatave": "cirsmas_pirkuma_ligums.docx",
     "ievads": {
-        "pardevejs_viens": "**{vards}**, personas kods {personas_kods}, turpmāk – **Pārdevējs**, "
-                           "dzīvesvietas adrese: {adrese}, no vienas puses, un",
-        "pardevejs_katrs": "**{vards}**, personas kods {personas_kods}, dzīvesvietas adrese: {adrese}",
+        "pardevejs_fiziska": "**{vards}**, personas kods {personas_kods}, dzīvesvietas adrese: {adrese}",
+        "pardevejs_juridiska": "**{vards}**, vienotais reģistrācijas Nr. {reg_nr}, juridiskā adrese: {adrese}",
+        "parstavis_fiziska": "ko pārstāv pilnvarotā persona {parstavis}, personas kods {parstavja_kods}, kas "
+                             "rīkojas uz {parstavja_pamats} pamata",
+        "parstavis_juridiska": "ko pārstāv {parstavja_amats} {parstavis}, kas rīkojas uz {parstavja_pamats} pamata",
+        "pardevejs_beigas": ", turpmāk – **Pārdevējs**, no vienas puses, un",
         "pardeveji_beigas": ", turpmāk kopā – **Pārdevēji**, no vienas puses, un",
         "pircejs": "**{f_nosaukums}**, vienotais reģistrācijas Nr.{f_reg_nr}, turpmāk – **Pircējs**, "
                    "juridiskā adrese: {f_adrese}, {parstavja_teksts}, no otras puses, turpmāk kopā – "
                    "Puses, noslēdz šādu līgumu:",
     },
     "samaksa": {
-        "pardeveja_virsraksts": "{vards}, personas kods {personas_kods}:",
+        "pardeveja_virsraksts": "{vards}, {identifikators}:",
         "rokas_nauda": "**{rokas_nauda} EUR** ({rokas_nauda_vardiem}) ir samaksājis {Pārdevējam} saskaņā "
                        "ar {prieksliguma_datums}. Cirsmas pirkuma līguma priekšlīgumu kā Rokas naudu uz "
                        "{Pārdevēja} {banka} norēķinu kontu Nr. {konts};",
@@ -243,6 +250,7 @@ NOKLUSETIE_REKVIZITI: dict = {
     "izdevumi_proc": 25.0,   # IIN bāze = summa − izdevumi (25 %)
     "iin_proc": 10.0,
     "cirtes_veidi": CIRTES_VEIDI,
+    "agenti": [],    # [{"vards", "talrunis", "epasts"}] — Pircēja kontaktpersonas (aģenti)
     # [{"nosaukums": "Valdes loceklis R. M.", "teksts": "tās valdes locekļa … personā, kurš rīkojas …",
     #   "paraksta_vards": "Vārds Uzvārds"}]
     "parstavji": [],
@@ -250,10 +258,17 @@ NOKLUSETIE_REKVIZITI: dict = {
 
 
 def definicija(saglabatas: dict | None, id_: str) -> dict:
-    """Saglabātā definīcija (ja ir) vai noklusējums."""
-    if saglabatas and id_ in saglabatas:
-        return copy.deepcopy(saglabatas[id_])
-    return copy.deepcopy(NOKLUSETAS_DEFINICIJAS[id_])
+    """Saglabātā definīcija (ja ir) vai noklusējums; trūkstošos tekstus papildina no noklusējuma."""
+    nokl = copy.deepcopy(NOKLUSETAS_DEFINICIJAS[id_])
+    if not (saglabatas and id_ in saglabatas):
+        return nokl
+    d = copy.deepcopy(saglabatas[id_])
+    for k, v in nokl.items():
+        if k not in d:
+            d[k] = v
+        elif isinstance(v, dict):
+            d[k] = {**v, **d[k]}
+    return d
 
 
 def rekviziti(saglabatie: dict | None) -> dict:

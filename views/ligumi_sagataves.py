@@ -94,12 +94,22 @@ def _rekvizitu_redaktors(rekv: dict) -> None:
                 "teksts": st.column_config.TextColumn("Teksts līgumā (pārstāvības pamats)", width="large"),
                 "paraksta_vards": st.column_config.TextColumn("Vārds, uzvārds pie paraksta", width="small"),
             })
+        st.markdown("**Aģenti** — Pircēja kontaktpersonas (līguma 3.17. punktā izvēlas no saraksta)")
+        ag = st.data_editor(
+            pd.DataFrame(rekv.get("agenti") or [], columns=["vards", "talrunis", "epasts"]), num_rows="dynamic",
+            hide_index=True, use_container_width=True,
+            key=f"ligumi_agenti_red_{st.session_state.get('ligumi_red_v', 0)}",
+            column_config={"vards": st.column_config.TextColumn("Vārds, uzvārds", required=True),
+                           "talrunis": st.column_config.TextColumn("Tālrunis"),
+                           "epasts": st.column_config.TextColumn("E-pasts")})
         cirtes = st.text_area("Cirtes veidi (katrs savā rindā) — izvēlne cirsmu tabulā",
                               "\n".join(rekv.get("cirtes_veidi") or []), height=180)
         if st.form_submit_button(":material/save: Saglabāt rekvizītus", type="primary"):
             jauns["parstavji"] = [{k: str(r.get(k) or "").strip() for k in ("nosaukums", "teksts", "paraksta_vards")}
                                   for r in par.to_dict("records") if str(r.get("nosaukums") or "").strip()]
             jauns["cirtes_veidi"] = [x.strip() for x in cirtes.splitlines() if x.strip()]
+            jauns["agenti"] = [{k: str(r.get(k) or "").strip() for k in ("vards", "talrunis", "epasts")}
+                               for r in ag.to_dict("records") if str(r.get("vards") or "").strip()]
             if _saglabat(ATSLEGA_REKVIZITI, jauns):
                 st.success("Rekvizīti saglabāti.")
                 st.rerun()
@@ -140,8 +150,11 @@ def _punktu_redaktors(defin_id: str, visas: dict) -> None:
 
     st.markdown("**Ievads, samaksas un kontaktu rindas**")
     jauns = no_tabulas(defin, red.to_dict("records"))
-    for grupa, nosaukumi in (("ievads", {"pardevejs_viens": "Pārdevējs (viens)",
-                                         "pardevejs_katrs": "Katrs pārdevējs (vairāki)",
+    for grupa, nosaukumi in (("ievads", {"pardevejs_fiziska": "Pārdevējs — fiziska persona",
+                                         "pardevejs_juridiska": "Pārdevējs — juridiska persona",
+                                         "parstavis_fiziska": "Pilnvarotā persona (fiziskai personai)",
+                                         "parstavis_juridiska": "Pārstāvis (juridiskai personai)",
+                                         "pardevejs_beigas": "Beigas vienam pārdevējam",
                                          "pardeveji_beigas": "Beigas vairākiem pārdevējiem",
                                          "pircejs": "Pircējs"}),
                              ("samaksa", {"pardeveja_virsraksts": "Virsraksts katram pārdevējam (vairāki)",

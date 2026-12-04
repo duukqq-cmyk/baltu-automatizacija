@@ -19,6 +19,7 @@ import os
 import re
 
 import docx
+import docx.enum.text
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Cm
@@ -201,6 +202,7 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
     _rindu_cilpa(doc, "{{#rinda:akts}}", _akta_rindas(dati), sapludinat=True)
     _parakstu_tabula(doc, dati, rekv)
     _akta_rekvizitu_tabula(doc, dati, rekv)
+    _pirma_pielikuma_atteli(doc, dati)
 
     # teksta lauki pārējās rindkopās ({Pārdevējs} pielikumā u.c.)
     for p in _visas_rindkopas(doc):
@@ -293,7 +295,15 @@ def _tabula_markiera_vieta(doc, markieris: str, rindkopas: tuple[list, list]) ->
 def _parakstu_tabula(doc, dati: LigumaDati, rekv: dict) -> None:
     kreisa: list[str] = []
     for p in dati.pardeveji:
-        kreisa += ["**Pārdevējs:**", "", "", "_______________________________", p.vards or "", ""]
+        kreisa += ["**Pārdevējs:**", "", "", "_______________________________"]
+        if p.juridiska:
+            kreisa += [f"**{p.vards or ''} vārdā**",
+                       f"{p.parstavja_amats or 'valdes loceklis'} {p.parstavis}".strip()]
+        else:
+            kreisa.append(p.vards or "")
+            if p.parstavis:
+                kreisa.append(f"pilnvarotā persona {p.parstavis}")
+        kreisa.append("")
     parst = rekv.get("parstavji") or []
     idx = dati.parakstitaji or [dati.parstavis]
     laba: list[str] = []
@@ -307,9 +317,38 @@ def _parakstu_tabula(doc, dati: LigumaDati, rekv: dict) -> None:
 def _akta_rekvizitu_tabula(doc, dati: LigumaDati, rekv: dict) -> None:
     kreisa = ["**Pārdevējs:**" if not dati.daudzskaitlis else "**Pārdevēji:**", ""]
     for p in dati.pardeveji:
-        kreisa += [p.vards or "____________________", f"p.k. {p.personas_kods}" if p.personas_kods else "",
-                   p.adrese or "", ""]
+        ident = (f"reģ. Nr. {p.reg_nr}" if p.reg_nr else "") if p.juridiska else (
+            f"p.k. {p.personas_kods}" if p.personas_kods else "")
+        kreisa += [p.vards or "____________________", ident, p.adrese or "", ""]
     laba = ["**Pircējs:**", "", f"**{rekv.get('nosaukums', '')}**", f"Adrese: {rekv.get('adrese', '')}",
             f"Vien.reģ.Nr. {rekv.get('reg_nr', '')}", f"PVN kods: {rekv.get('pvn', '')}",
             "Norēķinu konts:", rekv.get("banka", "") or T.TUKSS, f"Konts Nr. {rekv.get('konts', '') or T.TUKSS}"]
     _tabula_markiera_vieta(doc, "{{#akts_rekviziti}}", (kreisa, laba))
+
+
+def _pirma_pielikuma_atteli(doc, dati: LigumaDati) -> None:
+    """Apliecinājumu PDF lapas kā attēli aiz virsraksta "1.pielikums"."""
+    if not dati.pielikumi:
+        return
+    import base64
+
+    from ligumu_gen.apliecinajums import lapu_atteli
+    virsraksts = next((p for p in _visas_rindkopas(doc) if _p_teksts(p).strip().replace(" ", "") == "1.pielikums"),
+                      None)
+    if virsraksts is None:
+        return
+    pec = virsraksts
+    atteli = []
+    for pl in dati.pielikumi:
+        try:
+            atteli += lapu_atteli(base64.b64decode(pl["b64"]))
+        except Exception:  # noqa: BLE001 — bojāts PDF netraucē līgumam
+            continue
+    for i, png in enumerate(atteli):
+        par = doc.add_paragraph()
+        par.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if i:
+            par.add_run().add_break(docx.enum.text.WD_BREAK.PAGE)
+        par.add_run().add_picture(io.BytesIO(png), width=Cm(16))
+        pec.addnext(par._p)
+        pec = par._p

@@ -24,6 +24,16 @@ class Pardevejs:
     rokas_nauda: float = 0.0
     ietur_iin: bool = True
     akta_nr: str = ""
+    tips: str = "fiziska"            # "fiziska" | "juridiska"
+    reg_nr: str = ""                 # juridiskai personai
+    parstavis: str = ""              # pilnvarotā persona (fiziskai) / valdes loceklis u.c. (juridiskai)
+    parstavja_kods: str = ""         # pārstāvja personas kods
+    parstavja_amats: str = ""        # piem. "valdes loceklis", "valdes priekšsēdētājs", "pilnvarotā persona"
+    parstavja_pamats: str = ""       # "statūtu" / "2026.gada 1.decembra pilnvaras Nr. 12"
+
+    @property
+    def juridiska(self) -> bool:
+        return self.tips == "juridiska"
 
 
 @dataclass
@@ -74,6 +84,7 @@ class LigumaDati:
     izslegti: list[str] = field(default_factory=list)            # izlaistie punkti
     labojumi: dict[str, str] = field(default_factory=dict)       # punkta id -> gatavs teksts
     papildu: dict[str, list[str]] = field(default_factory=dict)  # sadaļas id -> papildu punkti
+    pielikumi: list[dict] = field(default_factory=list)          # [{"nosaukums", "b64"}] apliecinājumu PDF
 
     @property
     def daudzskaitlis(self) -> bool:
@@ -126,7 +137,7 @@ def maksajumi(dati: LigumaDati, rekv: dict) -> list[Maksajums]:
             dati.summa if not dati.daudzskaitlis else 0.0)
         s = T.noapalot(s or 0)
         izd = T.noapalot(s * izd_p)
-        iin = T.noapalot((s - izd) * iin_p) if p.ietur_iin else 0.0
+        iin = T.noapalot((s - izd) * iin_p) if (p.ietur_iin and not p.juridiska) else 0.0
         rok = T.noapalot(p.rokas_nauda or 0) if dati.prieksligums else 0.0
         rez.append(Maksajums(s, izd, iin, rok, T.noapalot(s - iin - rok)))
     return rez
@@ -146,7 +157,7 @@ def bridinajumi(dati: LigumaDati, rekv: dict) -> list[str]:
         kas = p.vards or f"{i}. pārdevējs"
         if not p.vards:
             b.append(f"{i}. pārdevējam nav vārda, uzvārda.")
-        if p.personas_kods and not T.personas_kods_derigs(p.personas_kods):
+        if not p.juridiska and p.personas_kods and not T.personas_kods_derigs(p.personas_kods):
             b.append(f"{kas}: personas kods neizskatās derīgs ({p.personas_kods}).")
         if p.konts and not T.iban_derigs(p.konts):
             b.append(f"{kas}: konta Nr. neizskatās pēc derīga IBAN ({p.konts}).")
@@ -198,8 +209,13 @@ def kopejie_lauki(dati: LigumaDati, rekv: dict) -> dict:
 
 
 def pardeveja_lauki(p: Pardevejs, m: Maksajums) -> dict:
+    ident = (f"reģ. Nr. {p.reg_nr or T.TUKSS}" if p.juridiska
+             else f"personas kods {p.personas_kods or T.TUKSS}")
     return {
-        "vards": p.vards, "personas_kods": p.personas_kods, "adrese": p.adrese, "talrunis": p.talrunis,
+        "vards": p.vards, "personas_kods": p.personas_kods, "reg_nr": p.reg_nr, "identifikators": ident,
+        "parstavis": p.parstavis, "parstavja_kods": p.parstavja_kods,
+        "parstavja_amats": p.parstavja_amats or ("valdes loceklis" if p.juridiska else "pilnvarotā persona"),
+        "parstavja_pamats": p.parstavja_pamats, "adrese": p.adrese, "talrunis": p.talrunis,
         "epasts": p.epasts, "banka": p.banka, "konts": p.konts,
         "pardeveja_summa": T.eiro(m.summa), "pardeveja_summa_vardiem": T.eiro_vardiem(m.summa),
         "rokas_nauda": T.eiro(m.rokas_nauda), "rokas_nauda_vardiem": T.eiro_vardiem(m.rokas_nauda),
@@ -276,13 +292,16 @@ def sagatavot(defin: dict, dati: LigumaDati, rekv: dict) -> Sagatavots:
     lauki = kopejie_lauki(dati, rekv)
     iev = defin["ievads"]
 
-    if dsk:
-        dalas = [T.aizpildit(iev["pardevejs_katrs"], {**lauki, **pardeveja_lauki(p, m)}, True, trukst)
-                 for p, m in zip(dati.pardeveji, maks)]
-        puses_p = ", ".join(dalas) + T.aizpildit(iev["pardeveji_beigas"], lauki, True, trukst)
-    else:
-        puses_p = T.aizpildit(iev["pardevejs_viens"], {**lauki, **pardeveja_lauki(dati.pardeveji[0], maks[0])},
-                              False, trukst)
+    dalas = []
+    for p, m in zip(dati.pardeveji, maks):
+        lf = {**lauki, **pardeveja_lauki(p, m)}
+        t = T.aizpildit(iev["pardevejs_juridiska" if p.juridiska else "pardevejs_fiziska"], lf, False, trukst)
+        if p.parstavis:
+            t += ", " + T.aizpildit(iev["parstavis_juridiska" if p.juridiska else "parstavis_fiziska"], lf,
+                                    False, trukst)
+        dalas.append(t)
+    beigas = iev["pardeveji_beigas"] if dsk else iev["pardevejs_beigas"]
+    puses_p = "; ".join(dalas) + T.aizpildit(beigas, lauki, dsk, trukst)
     puses_f = T.aizpildit(iev["pircejs"], lauki, dsk, trukst)
 
     sadalas: dict[str, list[Punkts]] = {}

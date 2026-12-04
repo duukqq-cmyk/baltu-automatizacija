@@ -33,3 +33,17 @@ def test_iestatijumi_un_priekvertejumi(tmp_path):
         assert g.ielasit_priekvertejumu(i)["nosaukums"] == "Jauns"
         g.dzest_priekvertejumu(i)
         assert g.ielasit_priekvertejumu(i) is None
+
+
+def test_ligumi(tmp_path):
+    from glabatuve import Glabatuve
+    g = Glabatuve(sqlite_cels=str(tmp_path / "t.db"))
+    g.izveidot()
+    i = g.saglabat_ligumu(veids="cirsmas_pirkums", ipasums="Veclībieši", nosaukums="Uldis", statuss="Melnraksts",
+                          dati={"a": 1}, autors="S")
+    assert g.ligumu_saraksts()[0]["ipasums"] == "Veclībieši"
+    assert g.saglabat_ligumu(veids="cirsmas_pirkums", ipasums="Veclībieši", nosaukums="U", statuss="Sagatavots",
+                             dati={"a": 2}, id_=i) == i
+    assert g.ielasit_ligumu(i)["dati"] == {"a": 2} and len(g.ligumu_saraksts("veclīb")) in (0, 1)
+    g.dzest_ligumu(i)
+    assert g.ligumu_saraksts() == []

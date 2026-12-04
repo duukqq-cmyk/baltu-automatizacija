@@ -31,11 +31,17 @@ def generet_paketi(defin: dict, dati: LigumaDati, rekv: dict,
     idx = (dati.parakstitaji or [dati.parstavis])[0]
     paraksta_vards = parst[idx].get("paraksta_vards", "") if 0 <= idx < len(parst) else ""
     for i, (p, m) in enumerate(zip(dati.pardeveji, sag.maksajumi), 1):
+        if p.juridiska:   # juridiska persona izraksta rēķinu — akts un IIN izziņa nav vajadzīgi
+            continue
         suf = f"_{_dross(p.vards)}" if dati.daudzskaitlis else ""
         if dati.daudzskaitlis and not p.vards:
             suf = f"_{i}"
         faili[f"Iepirkuma_akts_{pamats}{suf}.xlsx"] = xlsx_gen.akts(dati, rekv, p, m, paraksta_vards)
         faili[f"Izzina_{pamats}{suf}.xlsx"] = xlsx_gen.izzina(dati, p, m)
+    import base64
+    for j, pl in enumerate(dati.pielikumi, 1):
+        nos = _dross(os.path.splitext(pl.get("nosaukums") or f"apliecinajums_{j}")[0])
+        faili[f"1_pielikums_{nos}.pdf"] = base64.b64decode(pl["b64"])
     return faili
 
 
@@ -45,6 +51,7 @@ def pdf_pieejams() -> bool:
 
 def uz_pdf(faili: dict[str, bytes], taimauts: int = 120) -> dict[str, bytes]:
     """DOCX/XLSX -> PDF ar LibreOffice (ja instalēts). Atgriež tikai izdevušos PDF."""
+    faili = {k: v for k, v in faili.items() if not k.lower().endswith(".pdf")}
     exe = shutil.which("soffice") or shutil.which("libreoffice")
     if not exe:
         return {}
