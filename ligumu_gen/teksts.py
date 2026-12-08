@@ -93,11 +93,15 @@ MENESI = ["janvāris", "februāris", "marts", "aprīlis", "maijs", "jūnijs", "j
           "septembris", "oktobris", "novembris", "decembris"]
 
 
-def datums_garais(d: date | None) -> str:
-    """2026-11-26 -> "2026.gada 26.novembris"."""
+MENESI_LOK = ["janvārī", "februārī", "martā", "aprīlī", "maijā", "jūnijā", "jūlijā", "augustā", "septembrī",
+              "oktobrī", "novembrī", "decembrī"]
+
+
+def datums_garais(d: date | None, lokativs: bool = False) -> str:
+    """2026-11-26 -> "2026.gada 26.novembris" (lokatīvā: "2026.gada 26.novembrī")."""
     if not d:
         return f"{date.today().year}.gada ___.____________"
-    return f"{d.year}.gada {d.day}.{MENESI[d.month - 1]}"
+    return f"{d.year}.gada {d.day}.{(MENESI_LOK if lokativs else MENESI)[d.month - 1]}"
 
 
 def datums_iss(d: date | None) -> str:

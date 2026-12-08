@@ -139,7 +139,7 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
         galva = ["Līguma parakstīšanas datums ir", "pēdējā pievienotā droša elektroniskā paraksta",
                  "laika zīmoga datums"]
     else:
-        galva = [T.datums_garais(dati.datums), None, None]
+        galva = [T.datums_garais(dati.datums, bool(defin.get("datums_lokativa"))), None, None]
     for i, t in enumerate(galva, 1):
         for p in _atrast(doc, f"{{{{galva_{i}}}}}"):
             _uzstadit(p, t) if t is not None else _dzest(p)
@@ -196,6 +196,8 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
                 _dzest(p)
 
     # tabulas
+    if dati.taksacija and defin.get("taksacija"):   # taksāciju pārtaisīs — nogabalus līgumā nenorāda
+        _nonemt_kolonnu(doc, "{{#rinda:cirsmas}}", "nogabal")
     _rindu_cilpa(doc, "{{#rinda:cirsmas}}", [
         {"r.kadastrs": c.kadastrs, "r.kvartals": c.kvartals, "r.nogabals": c.nogabals,
          "r.cirte": c.cirte, "r.platiba": _skaitlis(c.platiba)} for c in dati.cirsmas], sapludinat=False)
@@ -214,6 +216,34 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+def _nonemt_kolonnu(doc, markieris: str, virsraksta_dala: str) -> None:
+    """Izņem tabulas kolonnu (pēc virsraksta teksta); tās platumu pievieno nākamajai kolonnai."""
+    for tbl in doc.element.body.iter(qn("w:tbl")):
+        if markieris not in "".join(t.text or "" for t in tbl.iter(qn("w:t"))):
+            continue
+        rindas = tbl.findall(qn("w:tr"))
+        virsr = ["".join(t.text or "" for t in tc.iter(qn("w:t"))).lower() for tc in rindas[0].findall(qn("w:tc"))]
+        idx = next((i for i, v in enumerate(virsr) if virsraksta_dala in v), None)
+        if idx is None:
+            return
+        grid = tbl.find(qn("w:tblGrid"))
+        cols = grid.findall(qn("w:gridCol")) if grid is not None else []
+        if len(cols) == len(virsr) and idx + 1 < len(cols):
+            w = int(cols[idx].get(qn("w:w"), 0)) + int(cols[idx + 1].get(qn("w:w"), 0))
+            cols[idx + 1].set(qn("w:w"), str(w))
+            grid.remove(cols[idx])
+        for tr in rindas:
+            tcs = tr.findall(qn("w:tc"))
+            if len(tcs) == len(virsr):
+                if idx + 1 < len(tcs):
+                    tcw = tcs[idx + 1].find(f"{qn('w:tcPr')}/{qn('w:tcW')}")
+                    tcw0 = tcs[idx].find(f"{qn('w:tcPr')}/{qn('w:tcW')}")
+                    if tcw is not None and tcw0 is not None:
+                        tcw.set(qn("w:w"), str(int(tcw.get(qn("w:w"), 0)) + int(tcw0.get(qn("w:w"), 0))))
+                tr.remove(tcs[idx])
+        return
 
 
 def _akta_rindas(dati: LigumaDati) -> list[dict]:
@@ -327,7 +357,7 @@ def _akta_rekvizitu_tabula(doc, dati: LigumaDati, rekv: dict) -> None:
 
 
 def _pirma_pielikuma_atteli(doc, dati: LigumaDati) -> None:
-    """Apliecinājumu PDF lapas kā attēli aiz virsraksta "1.pielikums"."""
+    """1. pielikuma faili (apliecinājumu PDF lapas, skice) kā attēli aiz virsraksta "1.pielikums"."""
     if not dati.pielikumi:
         return
     import base64
@@ -341,8 +371,9 @@ def _pirma_pielikuma_atteli(doc, dati: LigumaDati) -> None:
     atteli = []
     for pl in dati.pielikumi:
         try:
-            atteli += lapu_atteli(base64.b64decode(pl["b64"]))
-        except Exception:  # noqa: BLE001 — bojāts PDF netraucē līgumam
+            b = base64.b64decode(pl["b64"])
+            atteli += lapu_atteli(b) if b[:5] == b"%PDF-" else [b]
+        except Exception:  # noqa: BLE001 — bojāts fails netraucē līgumam
             continue
     for i, png in enumerate(atteli):
         par = doc.add_paragraph()
@@ -352,3 +383,41 @@ def _pirma_pielikuma_atteli(doc, dati: LigumaDati) -> None:
         par.add_run().add_picture(io.BytesIO(png), width=Cm(16))
         pec.addnext(par._p)
         pec = par._p
+
+
+# --- VMD iesniegums meža inventarizācijas datu reģistrēšanai ------------------------------
+IESNIEGUMS = "iesniegums_inventarizacijai.docx"
+
+
+def _aizpildit_markierus(doc, vertibas: dict) -> None:
+    for p in _visas_rindkopas(doc):
+        t = _p_teksts(p)
+        if "{{" not in t:
+            continue
+        for k, v in vertibas.items():
+            t = t.replace("{{" + k + "}}", str(v or ""))
+        _uzstadit(p, re.sub(r"\{\{[^}]*\}\}", "", t))
+
+
+def generet_iesniegumu(dati: LigumaDati, rekv: dict, sagatave: bytes | None = None) -> bytes:
+    """Iesniegums VMD meža inventarizācijas datu reģistrēšanai (taksācijas pārtaisīšanai)."""
+    doc = docx.Document(io.BytesIO(sagatave) if sagatave else os.path.join(SAGATAVJU_MAPE, IESNIEGUMS))
+    pard = [p for p in dati.pardeveji if p.vards or p.personas_kods or p.reg_nr] or dati.pardeveji
+    _rindu_cilpa(doc, "{{#rinda:ipasnieki}}", [
+        {"o.vards": p.vards, "o.kods": p.reg_nr if p.juridiska else p.personas_kods, "o.adrese": p.adrese,
+         "i.epasts": rekv.get("iesniegums_epasts", "")} for p in pard], sapludinat=False)
+    pilnv = next((p for p in pard if p.parstavis and not p.juridiska), None)
+    paraksta = [(p.parstavis if (p.parstavis and not p.juridiska) else p.vards) for p in pard]
+    zemes_vienibas = ", ".join(dict.fromkeys(c.kadastrs for c in dati.cirsmas if c.kadastrs)) or dati.kadastra_nr
+    teritorija = ", ".join(x for x in (f"{dati.pagasts} pagasts" if dati.pagasts else "",
+                                       f"{dati.novads} novads" if dati.novads else "") if x)
+    _aizpildit_markierus(doc, {
+        "i.virsmeznieciba": dati.virsmeznieciba, "i.meznieciba": dati.nodala,
+        "i.pilnv_vards": pilnv.parstavis if pilnv else "", "i.pilnv_kods": pilnv.parstavja_kods if pilnv else "",
+        "i.ipasums": dati.ipasuma_nosaukums, "i.teritorija": teritorija, "i.kadastra_nr": dati.kadastra_nr,
+        "i.zemes_vienibas": zemes_vienibas, "i.paraksta_atsifrejums": ", ".join(x for x in paraksta if x),
+        "i.veicejs": rekv.get("inventarizacijas_veicejs", ""), "i.epasts": rekv.get("iesniegums_epasts", ""),
+    })
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()

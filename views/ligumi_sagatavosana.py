@@ -6,7 +6,7 @@ Līgumu var saglabāt Līgumu mapē (datubāzē, pēc īpašuma) vai lejupielād
 from __future__ import annotations
 
 import base64
-import json
+import re
 import uuid
 from datetime import date, datetime
 
@@ -35,9 +35,13 @@ VECA_PARD = {"Vārds, uzvārds": "vards", "Personas kods": "personas_kods", "Dz�
              "Tālrunis": "talrunis", "E-pasts": "epasts", "Banka": "banka", "Konta Nr.": "konts",
              "Summa EUR": "summa", "Rokas nauda EUR": "rokas_nauda", "Ietur IIN": "ietur_iin", "Akta Nr.": "akta_nr"}
 STATUSI = {"melnraksts": "Melnraksts", "sagatavots": "Sagatavots"}
-APL_KOL = {"Apliecinājuma Nr.": "", "Izdots": None, "Derīgs līdz": None}
-CIRS_KOL = {"Zemes vienības kad. apz.": "", "Kvartāls": "", "Nogabals": "", "Cirtes veids": "",
-            "Platība, ha": None, "Apliecinājuma Nr.": ""}
+# Tabulās visas kolonnas ir teksts (tukšs = tukšs, nevis "None"); izvēlnēm tukšā vērtība ir "—".
+TUKSS = "—"
+APL_KOL = {"Apliecinājuma Nr.": "", "Izdots": "", "Derīgs līdz": ""}
+CIRS_KOL = {"Zemes vienības kad. apz.": "", "Kvartāls": "", "Nogabals": "", "Cirtes veids": TUKSS,
+            "Platība, ha": "", "Apliecinājuma Nr.": TUKSS}
+IZVELNES = {"Cirtes veids", "Apliecinājuma Nr."}
+DATUMI = {"Izdots", "Derīgs līdz"}
 TABULAS = {"lgt_apl": APL_KOL, "lgt_cirsmas": CIRS_KOL}
 
 
@@ -54,6 +58,11 @@ def _dat(x) -> date | None:
         return x.date()
     if isinstance(x, date):
         return x
+    if isinstance(x, str) and (m := re.fullmatch(r"\s*(\d{1,2})\.(\d{1,2})\.(\d{4})\.?\s*", x)):
+        try:
+            return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            return None
     if isinstance(x, str) and len(x) >= 10:
         try:
             return date.fromisoformat(x[:10])
@@ -72,7 +81,22 @@ def _num(x) -> float | None:
 
 
 def _s(x) -> str:
-    return "" if x is None or (isinstance(x, float) and pd.isna(x)) else str(x).strip()
+    if x is None or (isinstance(x, float) and pd.isna(x)) or str(x).strip() == TUKSS:
+        return ""
+    return str(x).strip()
+
+
+def _sunai(kol: str, v, izvelnes: bool = True) -> str:
+    """Vērtība tabulas šūnai (teksts)."""
+    if izvelnes and kol in IZVELNES:
+        return _s(v) or TUKSS
+    if kol in DATUMI:
+        d = _dat(v)
+        return d.strftime("%d.%m.%Y") if d else _s(v)
+    if kol == "Platība, ha":
+        n = _num(v)
+        return f"{n:.2f}".replace(".", ",") if n is not None else ""
+    return _s(v)
 
 
 def _apvienot(nos: str, key: str) -> None:
@@ -93,16 +117,19 @@ def _tabula(nos: str, column_config: dict, column_order: list | None = None, **k
     kol = TABULAS[nos]
     ss.setdefault(nos, [dict(kol)])
     key = f"lged_{nos}_{ss.get(f'{nos}_v', 0)}"
-    df = pd.DataFrame(ss[nos], columns=list(kol))
-    for k in ("Izdots", "Derīgs līdz"):
-        if k in df:
-            df[k] = df[k].map(_dat)
+    df = pd.DataFrame([{k: _sunai(k, r.get(k), nos == "lgt_cirsmas") for k in kol} for r in ss[nos]],
+                      columns=list(kol))
     st.data_editor(df, key=key, on_change=_apvienot, args=(nos, key), num_rows="dynamic", hide_index=True,
                    use_container_width=True, column_config=column_config, column_order=column_order, **kw)
     return ss[nos]
 
 
 # --- formas dati -> LigumaDati --------------------------------------------------------
+def _pk(defin: dict, veids: str, pid: str) -> str:
+    """Punkta izvēļu atslēga (atsevišķa katram līguma veidam)."""
+    return f"lg_{veids}_{defin['id']}__{pid}"
+
+
 def _dati(defin: dict) -> LigumaDati:
     pard = []
     for uid in _pard_ids():
@@ -128,14 +155,14 @@ def _dati(defin: dict) -> LigumaDati:
     for s in defin["sadalas"]:
         for p in s["punkti"]:
             pid = p["id"]
-            if not ss.get(f"lg_iek_{pid}", True):
+            if not ss.get(_pk(defin, "iek", pid), True):
                 izslegti.append(pid)
-            v = ss.get(f"lg_var_{pid}")
+            v = ss.get(_pk(defin, "var", pid))
             if v and v != AUTO:
                 varianti[pid] = v
-            if ss.get(f"lg_labot_{pid}") and ss.get(f"lg_lab_{pid}", "").strip():
-                labojumi[pid] = ss[f"lg_lab_{pid}"]
-    papildu = {s["id"]: [x.strip() for x in ss.get(f"lg_pap_{s['id']}", "").split("\n\n") if x.strip()]
+            if ss.get(_pk(defin, "labot", pid)) and ss.get(_pk(defin, "lab", pid), "").strip():
+                labojumi[pid] = ss[_pk(defin, "lab", pid)]
+    papildu = {s["id"]: [x.strip() for x in ss.get(_pk(defin, "pap", s["id"]), "").split("\n\n") if x.strip()]
                for s in defin["sadalas"]}
     return LigumaDati(
         veids=defin["id"], e_paraksts=ss.get("lg_e_paraksts", True), datums=ss.get("lg_datums"),
@@ -146,8 +173,11 @@ def _dati(defin: dict) -> LigumaDati:
         zg_nodalijums=ss.get("lg_zg_nodalijums", "").strip(),
         virsmeznieciba=ss.get("lg_virsmeznieciba", "").strip(), nodala=ss.get("lg_nodala", "").strip(),
         apliecinajumi=apl or [Apliecinajums()], cirsmas=cirs, summa=ss.get("lg_summa") or None,
-        prieksligums=ss.get("lg_prieksligums", False), prieksliguma_datums=ss.get("lg_prieksliguma_datums"),
+        prieksligums=bool(defin.get("rokas_nauda_vienmer")) or ss.get("lg_prieksligums", False),
+        prieksliguma_datums=ss.get("lg_prieksliguma_datums"),
         termins=int(ss.get("lg_termins", 10)), saskanojuma_dienas=int(ss.get("lg_saskanojuma_dienas", 10)),
+        rokas_termins=int(ss.get("lg_rokas_termins", 10)),
+        taksacija=bool(defin.get("taksacija")) and bool(ss.get("lg_taksacija")),
         kontakts_vards=ss.get("lg_kontakts_vards", "").strip(),
         kontakts_talrunis=ss.get("lg_kontakts_talrunis", "").strip(),
         kontakts_epasts=ss.get("lg_kontakts_epasts", "").strip(),
@@ -175,6 +205,7 @@ def _dzest_pardeveju(uid: str) -> None:
 
 # --- melnraksts (fails / Līgumu mape) --------------------------------------------------
 _NESAGLABAT = {"lg_kluda", "lg_id", "lg_statuss", "lg_zinojums"}
+PIELIKUMU_TIPI = ["pdf", "png", "jpg", "jpeg"]
 
 
 def _uz_json(v):
@@ -194,10 +225,6 @@ def _melnraksts_dict(defin: dict) -> dict:
             "lauki": {k: _uz_json(ss[k]) for k in ss.keys() if isinstance(k, str) and k.startswith("lg_")
                       and k not in _NESAGLABAT},
             "tabulas": {n: [{k: _uz_json(v) for k, v in r.items()} for r in ss.get(n, [])] for n in TABULAS}}
-
-
-def _melnraksts_json(defin: dict) -> bytes:
-    return json.dumps(_melnraksts_dict(defin), ensure_ascii=False, indent=1, default=str).encode("utf-8")
 
 
 def ielasit_dict(d: dict) -> None:
@@ -223,20 +250,14 @@ def ielasit_dict(d: dict) -> None:
                 if r.get(vec) is not None:
                     ss[f"lg_p_{uid}_{jaun}"] = r[vec]
         ss.lg_pard_ids = ids or [uuid.uuid4().hex[:6]]
+    for k in [k for k in list(ss.keys()) if isinstance(k, str)]:   # vecās punktu atslēgas (līdz 12.2026)
+        m = re.fullmatch(r"lg_(iek|var|labot|lab|pap)_(?!cirsmas_)(.+)", k)
+        if m:
+            ss[f"lg_{m.group(1)}_cirsmas_pirkums__{m.group(2)}"] = ss.pop(k)
     for n, rindas in (d.get("tabulas") or {}).items():
         if n in TABULAS:
             ss[n] = [{**TABULAS[n], **{k: _no_json(v) for k, v in r.items()}} for r in rindas]
             ss[f"{n}_v"] = ss.get(f"{n}_v", 0) + 1
-
-
-def _ielasit_melnrakstu() -> None:
-    f = ss.get("lgu_melnraksts")
-    if not f:
-        return
-    try:
-        ielasit_dict(json.loads(f.getvalue().decode("utf-8")))
-    except (ValueError, UnicodeDecodeError, AttributeError):
-        ss.lg_kluda = "Neizdevās nolasīt melnraksta failu."
 
 
 def _notirit() -> None:
@@ -305,6 +326,24 @@ def _pievienot_apliecinajumus() -> None:
         ss.lg_zinojums = "Aizpildīts no apliecinājumiem — pārbaudi:\n" + "\n".join(f"- {z}" for z in zinas)
 
 
+def _pievienot_pielikumu() -> None:
+    faili = ss.get(f"lgu_pl_{ss.get('lgu_v', 0)}") or []
+    pl = list(ss.get("lg_pielikumi", []))
+    for f in faili:
+        if not any(x["nosaukums"] == f.name for x in pl):
+            pl.append({"nosaukums": f.name, "b64": base64.b64encode(f.getvalue()).decode()})
+    ss.lg_pielikumi = pl
+    ss.lgu_v = ss.get("lgu_v", 0) + 1
+
+
+def _pielikumu_saraksts() -> None:
+    for pl in ss.get("lg_pielikumi", []):
+        k1, k2 = st.columns([6, 1], vertical_alignment="center")
+        k1.markdown(f":material/attach_file: {pl['nosaukums']}")
+        k2.button(":material/close: Noņemt", key=f"lgb_pl_{pl['nosaukums']}", on_click=_nonemt_pielikumu,
+                  args=(pl["nosaukums"],), use_container_width=True)
+
+
 def _nonemt_pielikumu(nos: str) -> None:
     ss.lg_pielikumi = [x for x in ss.get("lg_pielikumi", []) if x["nosaukums"] != nos]
 
@@ -319,7 +358,7 @@ def _izveleties_agentu() -> None:
         ss.lg_kontakts_epasts = a.get("epasts", "")
 
 
-def _pardeveja_kartite(n: int, uid: str, vairaki: bool, prieksligums: bool) -> None:
+def _pardeveja_kartite(n: int, uid: str, vairaki: bool, rokas_nauda: bool, akts: bool) -> None:
     k = lambda x: f"lg_p_{uid}_{x}"  # noqa: E731
     for lauks, v in PARD_LAUKI.items():
         ss.setdefault(k(lauks), v)
@@ -349,18 +388,19 @@ def _pardeveja_kartite(n: int, uid: str, vairaki: bool, prieksligums: bool) -> N
         if vairaki:
             lauki.append(lambda c: c.number_input("Summa, EUR", min_value=0.0, step=100.0, format="%.2f",
                                                   key=k("summa"), help="Šī pārdevēja daļa no Pirkuma summas"))
-        if prieksligums:
+        if rokas_nauda:
             lauki.append(lambda c: c.number_input("Rokas nauda, EUR", min_value=0.0, step=50.0, format="%.2f",
                                                   key=k("rokas_nauda")))
         if not jur:
             lauki.append(lambda c: c.selectbox("IIN", [True, False], key=k("ietur_iin"),
                                                format_func=lambda x: "Ietur" if x else "Neietur"))
-            lauki.append(lambda c: c.text_input("Iepirkuma akta Nr.", key=k("akta_nr"), placeholder="15/26"))
+            if akts:
+                lauki.append(lambda c: c.text_input("Iepirkuma akta Nr.", key=k("akta_nr"), placeholder="15/26"))
         if lauki:
             for kol, f in zip(st.columns(4, vertical_alignment="bottom"), lauki):
                 f(kol)
         if jur:
-            st.caption("Juridiskai personai IIN neietur; iepirkuma akts un izziņa netiek veidoti.")
+            st.caption("Juridiskai personai IIN neietur" + ("; akts un izziņa netiek veidoti." if akts else "."))
         if not jur:
             st.toggle("Pārdevēju pārstāv pilnvarotā persona", key=k("ir_parstavis"))
         if jur or ss[k("ir_parstavis")]:
@@ -383,115 +423,97 @@ def _punktu_izvele(defin: dict, dati: LigumaDati) -> None:
                "Pastāvīgas izmaiņas tekstos — *Sagataves un rekvizīti*.")
     for sn, s in enumerate(defin["sadalas"], 1):
         st.markdown(f"**{sn}. {s['virsraksts']}**")
-        gatavie = {p.id: p for p in sag.sadalas.get(s["id"], [])}
+        gatavie: dict[str, list] = {}
+        for pk in sag.sadalas.get(s["id"], []):
+            gatavie.setdefault(pk.id, []).append(pk)
         for p in s["punkti"]:
             pid = p["id"]
-            pk = gatavie.get(pid)
+            k_iek, k_var, k_labot, k_lab = (_pk(defin, x, pid) for x in ("iek", "var", "labot", "lab"))
             k1, k2 = st.columns([1, 5])
             with k1:
-                ss.setdefault(f"lg_iek_{pid}", True)
-                st.checkbox("Iekļaut", key=f"lg_iek_{pid}",
-                            disabled=pid == defin["sadalas"][0]["punkti"][0]["id"],
+                ss.setdefault(k_iek, True)
+                st.checkbox("Iekļaut", key=k_iek, disabled=pid == defin["sadalas"][0]["punkti"][0]["id"],
                             help="Izlaistu punktu nebūs līgumā; numerācija pārkārtojas.")
-                if len(p["varianti"]) > 1:
-                    auto = izveletais_variants(p, LigumaDati(e_paraksts=dati.e_paraksts,
+                if len(p["varianti"]) > 1 and not any(v.get("nosacijums") in ("ar_rokas_naudu", "bez_rokas_naudas")
+                                                      for v in p["varianti"]):
+                    auto = izveletais_variants(p, LigumaDati(e_paraksts=dati.e_paraksts, taksacija=dati.taksacija,
                                                              prieksligums=dati.prieksligums))
-                    st.selectbox("Variants", [AUTO] + [v["nosaukums"] for v in p["varianti"]], key=f"lg_var_{pid}",
+                    opcijas = [AUTO] + [v["nosaukums"] for v in p["varianti"]]
+                    if ss.get(k_var) not in opcijas:
+                        ss[k_var] = AUTO
+                    st.selectbox("Variants", opcijas, key=k_var,
                                  format_func=lambda x, a=auto: f"{AUTO} ({a['nosaukums']})" if x == AUTO else x)
-                st.toggle("Labot", key=f"lg_labot_{pid}")
+                st.toggle("Labot", key=k_labot)
             with k2:
-                if pk is None:
-                    st.caption(f"~~{pid}~~ — izlaists")
+                gatavi = gatavie.get(pid)
+                if not gatavi:
+                    st.caption("— netiek iekļauts")
                     continue
-                if ss.get(f"lg_labot_{pid}"):
-                    ss.setdefault(f"lg_lab_{pid}", pk.teksts)
-                    st.text_area(f"{pk.numurs}. teksts šim līgumam", key=f"lg_lab_{pid}", height=120,
+                if ss.get(k_labot):
+                    ss.setdefault(k_lab, gatavi[0].teksts)
+                    st.text_area(f"{gatavi[0].numurs}. teksts šim līgumam", key=k_lab, height=120,
                                  help="Var lietot arī laukus, piem. {Pārdevējs}. **teksts** — treknrakstā.")
                 else:
-                    st.markdown(f"**{pk.numurs}.** {pk.teksts}")
-                for nr, t in pk.apakspunkti:
-                    st.markdown(f"&emsp;**{nr}** {t}")
-                for t in pk.turpinajumi:
-                    st.markdown(f"&emsp;{t}")
+                    for pk in gatavi:
+                        st.markdown(f"**{pk.numurs}.** {pk.teksts}")
+                for pk in gatavi:
+                    for nr, t in pk.apakspunkti:
+                        st.markdown(f"&emsp;**{nr}** {t}")
+                    for t in pk.turpinajumi:
+                        st.markdown(f"&emsp;{t}")
         st.text_area(f"Papildu punkti {sn}. sadaļas beigās (katru atdali ar tukšu rindu)",
-                     key=f"lg_pap_{s['id']}", height=80)
+                     key=_pk(defin, "pap", s["id"]), height=80)
 
 
-def lapa() -> None:
-    paturet_stavokli()
-    visas, rekv = ieladet()
-    defin = visas["cirsmas_pirkums"]
-    parst = rekv.get("parstavji") or []
-
-    st.caption("Aizpildi formu — sistēma sagatavo Word līgumu (1. pielikums — apliecinājumi, 2. pielikums — "
-               "pieņemšanas-nodošanas akts), iepirkuma aktu un izziņu katram pārdevējam. Neaizpildītie lauki "
-               "dokumentā paliek kā ________.")
+def _augsas_josla(defin: dict) -> None:
+    """Statuss un saglabāšana mapē — viena rinda."""
     g = glabatuve()
-    with st.container(border=True):
-        k1, k2, k3, k4 = st.columns([3, 1.3, 1.3, 1.1], vertical_alignment="center")
-        if ss.get("lg_id"):
-            k1.markdown(f":material/folder_open: **Līgumu mapē:** Cirsmas pirkuma līgumi – "
-                        f"{ss.get('lg_ipasuma_nosaukums') or '—'} · {STATUSI.get(ss.get('lg_statuss'), '')}")
-        else:
-            k1.markdown(":material/note_add: **Jauns līgums** — vēl nav saglabāts mapē")
-        if k2.button(":material/save: Saglabāt mapē", use_container_width=True, disabled=g is None,
-                     help="Saglabā melnrakstu Līgumu mapē (pēc īpašuma nosaukuma); vēlāk var atvērt un labot."):
-            if _saglabat_mape(defin, _dati(defin), ss.get("lg_statuss") or "melnraksts"):
-                st.toast("Saglabāts Līgumu mapē", icon=":material/check:")
-        if k3.button(":material/content_copy: Saglabāt kā jaunu", use_container_width=True,
-                     disabled=g is None or not ss.get("lg_id"), help="Kopija — piem. līdzīgam līgumam."):
-            if _saglabat_mape(defin, _dati(defin), "melnraksts", jauns=True):
-                st.toast("Saglabāts kā jauns līgums", icon=":material/check:")
-        if k4.button(":material/delete_sweep: Jauns / notīrīt", use_container_width=True):
-            _notirit()
-            st.rerun()
-        with st.expander("Melnraksts failā (.json)"):
-            k1, k2 = st.columns(2)
-            k1.download_button(":material/download: Lejupielādēt melnrakstu", _melnraksts_json(defin),
-                               file_name=f"ligums_{(ss.get('lg_ipasuma_nosaukums') or 'melnraksts').strip()}.json",
-                               mime="application/json", use_container_width=True)
-            k2.file_uploader("Atvērt melnrakstu", type="json", key="lgu_melnraksts", on_change=_ielasit_melnrakstu,
-                             label_visibility="collapsed")
-        if ss.get("lg_kluda"):
-            st.error(ss.pop("lg_kluda"))
+    k1, k2, k3 = st.columns([4, 1.2, 1], vertical_alignment="center")
+    if ss.get("lg_id"):
+        k1.markdown(f":material/folder_open: {defin.get('mape', 'Līgumi')} – "
+                    f"**{ss.get('lg_ipasuma_nosaukums') or '—'}** · {STATUSI.get(ss.get('lg_statuss'), '')}")
+    else:
+        k1.markdown(":material/note_add: Jauns līgums")
+    if g is not None and k2.button(":material/save: Saglabāt mapē", use_container_width=True,
+                                   help="Saglabā Līgumu mapē; vēlāk var atvērt un turpināt."):
+        if _saglabat_mape(defin, _dati(defin), ss.get("lg_statuss") or "melnraksts"):
+            st.toast("Saglabāts Līgumu mapē", icon=":material/check:")
+    if k3.button(":material/add: Jauns", use_container_width=True, help="Notīrīt formu"):
+        _notirit()
+        st.rerun()
+    if ss.get("lg_kluda"):
+        st.error(ss.pop("lg_kluda"))
 
-    # 1. Līgums
+
+def _ligums_bloks(visas: dict, defin: dict, parst: list) -> None:
     with st.container(border=True):
         st.markdown("#### :material/contract: Līgums")
         k1, k2, k3 = st.columns(3, vertical_alignment="bottom")
-        k1.selectbox("Līguma veids", [defin["nosaukums"]], disabled=True,
-                     help="Pārējos līguma veidus pievienosim pēc šī parauga.")
+        k1.selectbox("Līguma veids", list(visas), key="lg_veids", format_func=lambda x: visas[x]["nosaukums"])
         ss.setdefault("lg_e_paraksts", True)
         k2.selectbox("Parakstīšana", [True, False], key="lg_e_paraksts",
                      format_func=lambda x: "E-paraksts" if x else "Klātienē (ar roku)")
         if not ss.lg_e_paraksts:
             ss.setdefault("lg_datums", date.today())
             k3.date_input("Līguma datums", key="lg_datums", format="DD.MM.YYYY")
-        if parst:
-            k1, k2 = st.columns(2, vertical_alignment="bottom")
-            ss.setdefault("lg_parstavis", 0)
-            if ss.lg_parstavis >= len(parst):
-                ss.lg_parstavis = 0
-            k1.selectbox("Pircēja pārstāvis līgumā", range(len(parst)), key="lg_parstavis",
-                         format_func=lambda i: parst[i]["nosaukums"])
+        if not parst:
+            st.warning("Nav ievadīts neviens Pircēja pārstāvis — pievieno *Sagataves un rekvizīti → Rekvizīti*.")
+            return
+        k1, k2, _ = st.columns(3, vertical_alignment="bottom")
+        ss.setdefault("lg_parstavis", 0)
+        if ss.lg_parstavis >= len(parst):
+            ss.lg_parstavis = 0
+        k1.selectbox("Pircēja pārstāvis", range(len(parst)), key="lg_parstavis",
+                     format_func=lambda i: parst[i]["nosaukums"])
+        if len(parst) > 1:
             ss.lg_parakstitaji = [i for i in ss.get("lg_parakstitaji", []) if i < len(parst)]
             k2.multiselect("Paraksta Pircēja vārdā", range(len(parst)), key="lg_parakstitaji",
                            format_func=lambda i: parst[i].get("paraksta_vards") or parst[i]["nosaukums"],
-                           help="Tukšs — paraksta izvēlētais pārstāvis. Izvēlies, ja paraksta cits vai vairāki.")
-        else:
-            st.warning("Nav ievadīts neviens Pircēja pārstāvis — pievieno *Sagataves un rekvizīti → Rekvizīti*.")
+                           placeholder="tas pats pārstāvis", help="Izvēlies, ja paraksta cits vai vairāki.")
 
-    # 2. Pārdevēji
-    with st.container(border=True):
-        st.markdown("#### :material/person: Pārdevēji")
-        st.caption("Ja pārdevēji ir vairāki, līgumā automātiski būs *Pārdevēji*, summa katram un atsevišķs akts "
-                   "un izziņa katram (fiziskām personām).")
-        ids = _pard_ids()
-        for n, uid in enumerate(ids, 1):
-            _pardeveja_kartite(n, uid, len(ids) > 1, bool(ss.get("lg_prieksligums")))
-        st.button(":material/person_add: Pievienot pārdevēju", on_click=_pievienot_pardeveju)
 
-    # 3. Īpašums un cirsma
+def _ipasuma_bloks(defin: dict, rekv: dict) -> None:
+    pirkums = bool(defin.get("apliecinajumi"))
     with st.container(border=True):
         st.markdown("#### :material/forest: Nekustamais īpašums un cirsma")
         k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
@@ -503,56 +525,93 @@ def lapa() -> None:
         k1.text_input("ZG pagasts", key="lg_zg_pagasts", placeholder=ss.get("lg_pagasts") or "= pagasts",
                       help="Zemesgrāmatas pagasts; tukšs — tas pats, kas īpašuma pagasts.")
         k2.text_input("ZG nodalījuma Nr.", key="lg_zg_nodalijums", help="Zemesgrāmatas nodalījuma Nr.")
-        k3.text_input("Virsmežniecība", key="lg_virsmeznieciba", placeholder="bez vārda “virsmežniecība”")
-        k4.text_input("Nodaļa", key="lg_nodala", help="Virsmežniecības nodaļa")
-        st.markdown("**Ciršanas apliecinājumi** — pievieno VMD apliecinājuma PDF: tas būs līguma 1. pielikums, "
-                    "un dati (Nr., derīgums, virsmežniecība, nogabali) aizpildīsies automātiski.")
-        st.file_uploader("Apliecinājumu PDF", type="pdf", accept_multiple_files=True,
-                         key=f"lgu_apl_{ss.get('lgu_v', 0)}", on_change=_pievienot_apliecinajumus,
-                         label_visibility="collapsed")
-        if ss.get("lg_zinojums"):
-            st.info(ss.pop("lg_zinojums"), icon=":material/auto_awesome:")
-        for pl in ss.get("lg_pielikumi", []):
-            k1, k2 = st.columns([6, 1], vertical_alignment="center")
-            k1.markdown(f":material/attach_file: 1. pielikums: {pl['nosaukums']}")
-            k2.button(":material/close: Noņemt", key=f"lgb_pl_{pl['nosaukums']}", on_click=_nonemt_pielikumu,
-                      args=(pl["nosaukums"],), use_container_width=True)
-        apl = _tabula("lgt_apl", {
-            "Izdots": st.column_config.DateColumn(format="DD.MM.YYYY"),
-            "Derīgs līdz": st.column_config.DateColumn(format="DD.MM.YYYY"),
-        })
-        apl_nr = [_s(r["Apliecinājuma Nr."]) for r in apl if _s(r["Apliecinājuma Nr."])]
-        st.markdown("**Cirsma** (tabula līguma 1.1. punktā un aktā)")
-        _tabula("lgt_cirsmas", {
-            "Cirtes veids": st.column_config.SelectboxColumn(options=rekv.get("cirtes_veidi") or []),
-            "Platība, ha": st.column_config.NumberColumn(format="%.2f", min_value=0),
-            "Apliecinājuma Nr.": st.column_config.SelectboxColumn(
-                options=[""] + apl_nr, help="Kuram apliecinājumam pieder nogabals (aktā). Ja ir viens — var neaizpildīt."),
-        })
+        vmd = pirkums
+        if defin.get("taksacija"):
+            ss.setdefault("lg_taksacija", False)
+            k3.selectbox("Taksācija", [False, True], key="lg_taksacija",
+                         format_func=lambda x: "Jāpārtaisa" if x else "Nav jāpārtaisa",
+                         help="Ja jāpārtaisa — līgumā nenorāda nogabalus un tiek sagatavots VMD iesniegums "
+                              "meža inventarizācijas datu reģistrēšanai.")
+            vmd = bool(ss.lg_taksacija)
+            if vmd:
+                k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
+        if vmd:
+            (k3 if pirkums else k1).text_input("Virsmežniecība", key="lg_virsmeznieciba",
+                                               placeholder="bez vārda “virsmežniecība”")
+            (k4 if pirkums else k2).text_input("Nodaļa" if pirkums else "Mežniecība", key="lg_nodala",
+                                               help="VMD virsmežniecības nodaļa / mežniecība")
 
-    # 4. Samaksa
+        apl_nr: list[str] = []
+        if pirkums:
+            st.markdown("**Ciršanas apliecinājumi** — pievieno VMD apliecinājuma PDF: tas būs līguma 1. pielikums, "
+                        "un dati aizpildīsies automātiski.")
+            st.file_uploader("Apliecinājumu PDF", type="pdf", accept_multiple_files=True,
+                             key=f"lgu_apl_{ss.get('lgu_v', 0)}", on_change=_pievienot_apliecinajumus,
+                             label_visibility="collapsed")
+            if ss.get("lg_zinojums"):
+                st.info(ss.pop("lg_zinojums"), icon=":material/auto_awesome:")
+            _pielikumu_saraksts()
+            datums = r"^(\d{1,2}\.\d{1,2}\.\d{4}\.?)?$"
+            apl = _tabula("lgt_apl", {
+                "Izdots": st.column_config.TextColumn(help="dd.mm.gggg", validate=datums),
+                "Derīgs līdz": st.column_config.TextColumn(help="dd.mm.gggg", validate=datums),
+            })
+            apl_nr = [_s(r["Apliecinājuma Nr."]) for r in apl if _s(r["Apliecinājuma Nr."])]
+
+        st.markdown("**Cirsma**")
+        kol = ["Zemes vienības kad. apz.", "Kvartāls", "Nogabals", "Cirtes veids", "Platība, ha"]
+        if not pirkums and ss.get("lg_taksacija"):
+            kol.remove("Nogabals")
+        if pirkums:
+            kol.append("Apliecinājuma Nr.")
+        _tabula("lgt_cirsmas", {
+            "Cirtes veids": st.column_config.SelectboxColumn(
+                options=[TUKSS] + (rekv.get(defin.get("cirtes_veidi", "cirtes_veidi")) or [])),
+            "Platība, ha": st.column_config.TextColumn(validate=r"^(\d+([.,]\d+)?)?$", help="piem. 1,26"),
+            "Apliecinājuma Nr.": st.column_config.SelectboxColumn(
+                options=[TUKSS] + apl_nr, help="Kuram apliecinājumam pieder nogabals (aktā)."),
+        }, column_order=kol)
+
+        if defin.get("pielikums"):
+            st.markdown(f"**{defin['pielikums']}**")
+            st.file_uploader(defin["pielikums"], type=PIELIKUMU_TIPI, accept_multiple_files=True,
+                             key=f"lgu_pl_{ss.get('lgu_v', 0)}", on_change=_pievienot_pielikumu,
+                             label_visibility="collapsed")
+            _pielikumu_saraksts()
+
+
+def _samaksas_bloks(defin: dict, rekv: dict) -> None:
     with st.container(border=True):
         st.markdown("#### :material/euro: Pirkuma summa")
-        k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
-        for k, v in (("lg_summa", None), ("lg_termins", 10), ("lg_saskanojuma_dienas", 10),
-                     ("lg_prieksliguma_datums", None)):
+        for k, v in (("lg_summa", None), ("lg_termins", 10), ("lg_rokas_termins", 10),
+                     ("lg_saskanojuma_dienas", 10), ("lg_prieksliguma_datums", None), ("lg_prieksligums", False)):
             ss.setdefault(k, v)
-        k1.number_input("Pirkuma summa, EUR", min_value=0.0, step=100.0, format="%.2f", key="lg_summa")
-        k2.number_input("Samaksas termiņš, d.d.", min_value=1, max_value=90, key="lg_termins",
-                        help="Darba dienas pēc līguma noslēgšanas (2.2. punkts).")
-        ss.setdefault("lg_prieksligums", False)
-        k3.selectbox("Priekšlīgums", [False, True], key="lg_prieksligums",
-                     format_func=lambda x: "Bija (rokas nauda)" if x else "Nebija")
-        if ss.get("lg_prieksligums"):
-            k4.date_input("Priekšlīguma datums", key="lg_prieksliguma_datums", format="DD.MM.YYYY")
-            st.caption("Rokas naudu ieraksti pie pārdevēja (lauks *Rokas nauda*).")
-
-    # 5. Citi
-    with st.container(border=True):
-        st.markdown("#### :material/handshake: Citi noteikumi un kontakti")
         k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
-        k1.number_input("Saskaņojumi (3.6.), d.d.", min_value=1, max_value=90, key="lg_saskanojuma_dienas",
-                        help="Darba dienas, kurās Pārdevējs iesniedz krautuvju/ceļu saskaņojumus (3.6. punkts).")
+        k1.number_input("Pirkuma summa, EUR", min_value=0.0, step=100.0, format="%.2f", key="lg_summa")
+        if defin.get("rokas_nauda_vienmer"):
+            k2.number_input("Rokas nauda, d.d.", min_value=1, max_value=90, key="lg_rokas_termins",
+                            help="Rokas naudas samaksa — darba dienas pēc priekšlīguma noslēgšanas.")
+            k3.number_input("Atlikums, d.d.", min_value=1, max_value=90, key="lg_termins",
+                            help="Pārējās summas samaksa — darba dienas pēc Cirsmas pirkuma līguma noslēgšanas.")
+        else:
+            k2.number_input("Samaksas termiņš, d.d.", min_value=1, max_value=90, key="lg_termins",
+                            help="Darba dienas pēc līguma noslēgšanas.")
+            k3.selectbox("Priekšlīgums", [False, True], key="lg_prieksligums",
+                         format_func=lambda x: "Bija (rokas nauda)" if x else "Nebija")
+            if ss.get("lg_prieksligums"):
+                k4.date_input("Priekšlīguma datums", key="lg_prieksliguma_datums", format="DD.MM.YYYY")
+        dati = _dati(defin)
+        if dati.summa or any(p.summa for p in dati.pardeveji):
+            maks = sagatavot(defin, dati, rekv).maksajumi
+            st.dataframe(pd.DataFrame([{
+                "Pārdevējs": p.vards or "—", "Summa": T.eiro(m.summa), "IIN": T.eiro(m.iin),
+                "Rokas nauda": T.eiro(m.rokas_nauda), "Pārskaitīt": T.eiro(m.atlikums),
+            } for p, m in zip(dati.pardeveji, maks)]), hide_index=True, use_container_width=True)
+
+
+def _kontaktu_bloks(defin: dict, rekv: dict) -> None:
+    with st.container(border=True):
+        st.markdown("#### :material/handshake: Kontakti")
         try:
             if st.user.get("is_logged_in"):
                 ss.setdefault("lg_kontakts_vards", st.user.get("name") or "")
@@ -560,40 +619,83 @@ def lapa() -> None:
         except Exception:  # noqa: BLE001
             pass
         agenti = rekv.get("agenti") or []
+        k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
         if agenti:
             if ss.get("lg_agents") is not None and ss.lg_agents >= len(agenti):
                 ss.lg_agents = None
-            k2.selectbox("Pircēja kontaktpersona (aģents)", range(len(agenti)), key="lg_agents", index=None,
+            k1.selectbox("Aģents", range(len(agenti)), key="lg_agents", index=None,
                          format_func=lambda i: agenti[i].get("vards", ""), on_change=_izveleties_agentu,
-                         placeholder="Izvēlies aģentu…", help="Aģentu sarakstu papildina Sagataves → Rekvizīti")
-            k1, k2, k3, k4 = st.columns(4, vertical_alignment="bottom")
-        k2.text_input("Pircēja kontaktpersona", key="lg_kontakts_vards", help="3.17. punktā")
-        k3.text_input("Kontaktpersonas tālrunis", key="lg_kontakts_talrunis")
-        k4.text_input("Kontaktpersonas e-pasts", key="lg_kontakts_epasts")
+                         placeholder="Izvēlies…", help="Aizpilda Pircēja kontaktpersonu. Sarakstu papildina "
+                                                       "Sagataves → Rekvizīti.")
+        k2.text_input("Pircēja kontaktpersona", key="lg_kontakts_vards")
+        k3.text_input("Tālrunis", key="lg_kontakts_talrunis")
+        k4.text_input("E-pasts", key="lg_kontakts_epasts")
+        if any("{saskanojuma_dienas" in v["teksts"] for s in defin["sadalas"] for p in s["punkti"]
+               for v in p["varianti"]):
+            k1, *_ = st.columns(4, vertical_alignment="bottom")
+            k1.number_input("Saskaņojumi, d.d.", min_value=1, max_value=90, key="lg_saskanojuma_dienas",
+                            help="Darba dienas, kurās Pārdevējs iesniedz krautuvju/ceļu saskaņojumus.")
+
+
+def _rezultati(dati: LigumaDati) -> None:
+    faili = ss.get("lgr_faili")
+    if not faili:
+        return
+    with st.container(border=True):
+        st.markdown("**Gatavie dokumenti**")
+        mime = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "pdf": "application/pdf"}
+        ikonas = {"docx": "article", "xlsx": "table_chart", "pdf": "picture_as_pdf"}
+        for nos, b in faili.items():
+            ext = nos.rsplit(".", 1)[-1].lower()
+            st.download_button(f":material/{ikonas.get(ext, 'image')}: {nos}", b, file_name=nos,
+                               mime=mime.get(ext), key=f"lgr_{nos}")
+        st.download_button(":material/folder_zip: Visi vienā ZIP", zip_arhivs(faili),
+                           file_name=f"ligums_{(dati.ipasuma_nosaukums or 'dokumenti')}.zip",
+                           mime="application/zip", type="primary", key="lgr_zip")
+
+
+def lapa() -> None:
+    paturet_stavokli()
+    visas, rekv = ieladet()
+    if ss.get("lg_veids") not in visas:
+        ss.lg_veids = next(iter(visas))
+    defin = visas[ss.lg_veids]
+    parst = rekv.get("parstavji") or []
+
+    _augsas_josla(defin)
+    _ligums_bloks(visas, defin, parst)
+    defin = visas[ss.lg_veids]
+
+    with st.container(border=True):
+        st.markdown("#### :material/person: Pārdevēji")
+        ids = _pard_ids()
+        rokas = bool(defin.get("rokas_nauda_vienmer") or ss.get("lg_prieksligums"))
+        for n, uid in enumerate(ids, 1):
+            _pardeveja_kartite(n, uid, len(ids) > 1, rokas, bool(defin.get("akts_un_izzina")))
+        st.button(":material/person_add: Pievienot pārdevēju", on_click=_pievienot_pardeveju)
+
+    _ipasuma_bloks(defin, rekv)
+    _samaksas_bloks(defin, rekv)
+    _kontaktu_bloks(defin, rekv)
 
     dati = _dati(defin)
-    with st.expander(":material/format_list_numbered: Līguma punkti — varianti, izlaišana, labojumi un "
-                     "priekšskatījums"):
+    with st.expander(":material/format_list_numbered: Līguma punkti — varianti, labojumi, priekšskatījums"):
         _punktu_izvele(defin, dati)
         dati = _dati(defin)
 
-    # kopsavilkums un pārbaudes
     sag = sagatavot(defin, dati, rekv)
-    if dati.summa or any(p.summa for p in dati.pardeveji):
-        st.dataframe(pd.DataFrame([{
-            "Pārdevējs": p.vards or "—", "Summa": T.eiro(m.summa), "Izdevumi": T.eiro(m.izdevumi),
-            "IIN": T.eiro(m.iin), "Rokas nauda": T.eiro(m.rokas_nauda), "Pārskaitīt": T.eiro(m.atlikums),
-        } for p, m in zip(dati.pardeveji, sag.maksajumi)]), hide_index=True, use_container_width=True)
-    bridin = bridinajumi(dati, rekv)
+    sakts = bool(dati.summa or dati.ipasuma_nosaukums or any(p.vards for p in dati.pardeveji))
+    bridin = bridinajumi(dati, rekv) if sakts else []   # tukšai formai brīdinājumus nerāda
     trukst = [LAUKU_APRAKSTI.get(x, x) for x in sag.trukst]
-    if trukst:
-        bridin.append("Neaizpildīts (dokumentā būs ________): " + ", ".join(trukst))
-    for b in bridin:
-        st.warning(b, icon=":material/warning:")
+    if trukst and sakts:
+        bridin.append("Neaizpildīts (dokumentā būs ________): " + ", ".join(dict.fromkeys(trukst)))
+    if bridin:
+        st.warning("\n".join(f"- {b}" for b in bridin), icon=":material/warning:")
 
-    k1, k2 = st.columns([1, 3])
-    ar_pdf = k2.checkbox("Arī PDF", value=False, disabled=not pdf_pieejams(),
-                         help="Vajag LibreOffice serverī." if not pdf_pieejams() else None)
+    k1, k2, _ = st.columns([1.3, 1, 2.7], vertical_alignment="center")
+    ar_pdf = pdf_pieejams() and k2.checkbox("Arī PDF")
     if k1.button(":material/description: Sagatavot dokumentus", type="primary", use_container_width=True):
         with st.spinner("Sagatavoju dokumentus…"):
             faili = generet_paketi(defin, dati, rekv, word_sagatave(defin["id"]))
@@ -601,20 +703,5 @@ def lapa() -> None:
                 faili.update(uz_pdf(faili))
         ss.lgr_faili = faili
         if glabatuve() is not None and _saglabat_mape(defin, dati, "sagatavots"):
-            st.toast("Līgums saglabāts Līgumu mapē", icon=":material/folder:")
-    faili = ss.get("lgr_faili")
-    if faili:
-        with st.container(border=True):
-            st.markdown("**Gatavie dokumenti**")
-            mime = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    "pdf": "application/pdf"}
-            ikonas = {"docx": "article", "xlsx": "table_chart", "pdf": "picture_as_pdf"}
-            for nos, b in faili.items():
-                ext = nos.rsplit(".", 1)[-1]
-                st.download_button(f":material/{ikonas.get(ext, 'download')}: {nos}", b, file_name=nos,
-                                   mime=mime.get(ext), key=f"lgr_{nos}")
-            st.download_button(":material/folder_zip: Visi vienā ZIP", zip_arhivs(faili),
-                               file_name=f"ligums_{(dati.ipasuma_nosaukums or 'dokumenti')}.zip",
-                               mime="application/zip", type="primary", key="lgr_zip")
-            st.caption("Pārbaudi dokumentu Word pirms parakstīšanas — dati jāsalīdzina ar zemesgrāmatu.")
+            st.toast("Saglabāts Līgumu mapē", icon=":material/folder:")
+    _rezultati(dati)

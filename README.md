@@ -69,6 +69,9 @@ un sadalījumu pa sugām. **Vērtība pēc sortimentiem**: uzmērītie kubi (Res
 Sadaļa **Līgumi** (`views/ligumi.py`) — trīs režīmi: *Sagatavot līgumu*, *Sagataves un rekvizīti*,
 *Datu izvilkšana no PDF* (iepriekšējā līgumu lapa).
 
+- **Līguma veidi:** Cirsmas pirkuma līgums un Cirsmas pirkuma līguma priekšlīgums (ja taksācija jāpārtaisa —
+  līgumā bez nogabaliem + VMD iesniegums meža inventarizācijas datu reģistrēšanai; skice kā 1. pielikums).
+  Līgumu mapē priekšlīgumu var pārvērst par pirkuma līgumu.
 - **Cirsmas pirkuma līgums** (`ligumu_gen/`): forma → Word līgums ar 2. pielikumu (pieņemšanas-nodošanas akts)
   + iepirkuma akts un izziņa (Excel) katram pārdevējam; PDF, ja serverī ir LibreOffice.
 - Viens vai vairāki pārdevēji — *Pārdevējs/Pārdevēji* un locījumi mainās automātiski; summas, IIN

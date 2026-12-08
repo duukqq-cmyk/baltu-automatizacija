@@ -5,7 +5,7 @@ Rezultāts `sagatavot(...)` — gatavi teksti katrai dokumenta vietai; to ieviet
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 
 from ligumu_gen import teksts as T
@@ -76,6 +76,8 @@ class LigumaDati:
     prieksliguma_datums: date | None = None
     termins: int = 10
     saskanojuma_dienas: int = 10
+    rokas_termins: int = 10                    # priekšlīgumā: rokas naudas samaksa pēc parakstīšanas
+    taksacija: bool = False                    # priekšlīgumā: taksācija jāpārtaisa -> VMD iesniegums
     kontakts_vards: str = ""
     kontakts_talrunis: str = ""
     kontakts_epasts: str = ""
@@ -164,8 +166,8 @@ def bridinajumi(dati: LigumaDati, rekv: dict) -> list[str]:
     for m, p in zip(maksajumi(dati, rekv), dati.pardeveji):
         if m.atlikums < 0:
             b.append(f"{p.vards or 'Pārdevējs'}: rokas nauda un IIN pārsniedz summu.")
-    if not dati.cirsmas or not any(c.kvartals or c.nogabals for c in dati.cirsmas):
-        b.append("Nav aizpildīta cirsmu tabula (kvartāls, nogabals).")
+    if not dati.cirsmas or not any(c.kadastrs or c.kvartals or c.nogabals for c in dati.cirsmas):
+        b.append("Nav aizpildīta cirsmu tabula.")
     if not rekv.get("parstavji"):
         b.append("Rekvizītos nav ievadīts neviens Pircēja pārstāvis (Sagataves → Rekvizīti).")
     return b
@@ -198,6 +200,7 @@ def kopejie_lauki(dati: LigumaDati, rekv: dict) -> dict:
             T.eiro_vardiem(dati.summa) if dati.summa else "",
         "termins": dati.termins, "termins_vardiem": T.skaitlis_vardiem(dati.termins),
         "saskanojuma_dienas": dati.saskanojuma_dienas,
+        "rokas_termins": dati.rokas_termins, "rokas_termins_vardiem": T.skaitlis_vardiem(dati.rokas_termins),
         "saskanojuma_dienas_vardiem": T.skaitlis_vardiem(dati.saskanojuma_dienas),
         "eksemplari": T.eksemplaros(len(dati.pardeveji) + 1),
         "prieksliguma_datums": T.datums_iss(dati.prieksliguma_datums),
@@ -224,8 +227,8 @@ def pardeveja_lauki(p: Pardevejs, m: Maksajums) -> dict:
     }
 
 
-def izveletais_variants(punkts: dict, dati: LigumaDati) -> dict:
-    """Lietotāja izvēle -> variants, kura nosacījums atbilst -> pirmais variants."""
+def izveletais_variants(punkts: dict, dati: LigumaDati, papildu: set[str] | None = None) -> dict:
+    """Lietotāja izvēle -> variants, kura nosacījums atbilst -> pirmais variants bez nosacījuma."""
     varianti = punkts["varianti"]
     izv = dati.varianti.get(punkts["id"])
     if izv:
@@ -233,7 +236,8 @@ def izveletais_variants(punkts: dict, dati: LigumaDati) -> dict:
             if v.get("nosaukums") == izv:
                 return v
     aktivie = {"e_paraksts" if dati.e_paraksts else "klatiene",
-               "prieksligums" if dati.prieksligums else "bez_prieksliguma"}
+               "prieksligums" if dati.prieksligums else "bez_prieksliguma",
+               "taksacija" if dati.taksacija else "bez_taksacijas"} | (papildu or set())
     for v in varianti:
         if v.get("nosacijums") in aktivie:
             return v
@@ -285,7 +289,15 @@ def _samaksas_apakspunkti(defin: dict, dati: LigumaDati, rekv: dict, nr: str,
     return rez
 
 
+def _maksajuma_summa(veids: str | None, m: Maksajums) -> float:
+    return {"rokas_nauda": m.rokas_nauda, "iin": m.iin}.get(veids or "", m.atlikums)
+
+
 def sagatavot(defin: dict, dati: LigumaDati, rekv: dict) -> Sagatavots:
+    if defin.get("rokas_nauda_vienmer") and not dati.prieksligums:
+        dati = replace(dati, prieksligums=True)
+    if not defin.get("taksacija") and dati.taksacija:
+        dati = replace(dati, taksacija=False)
     trukst: list[str] = []
     dsk = dati.daudzskaitlis
     maks = maksajumi(dati, rekv)
@@ -304,30 +316,62 @@ def sagatavot(defin: dict, dati: LigumaDati, rekv: dict) -> Sagatavots:
     puses_p = "; ".join(dalas) + T.aizpildit(beigas, lauki, dsk, trukst)
     puses_f = T.aizpildit(iev["pircejs"], lauki, dsk, trukst)
 
-    sadalas: dict[str, list[Punkts]] = {}
+    # 1) secība un numerācija (lai {nr:punkts} atsauces var aizpildīt pirms teksta)
+    plans: list[tuple[int, str, dict | None, int | None, str]] = []   # (sadaļa, nr, punkts, pārdevējs, papildu)
+    numuri: dict[str, str] = {}
+    rokas_nr: dict[int, str] = {}
     for sn, s in enumerate(defin["sadalas"], 1):
-        punkti: list[Punkts] = []
+        k = 0
         for p in s["punkti"]:
             if p["id"] in dati.izslegti:
                 continue
-            nr = f"{sn}.{len(punkti) + 1}"
-            if p["id"] in dati.labojumi:
-                tekst = T.aizpildit(dati.labojumi[p["id"]], lauki, dsk, trukst)
-            else:
-                tekst = T.aizpildit(izveletais_variants(p, dati)["teksts"], lauki, dsk, trukst)
-            pk = Punkts(p["id"], nr, tekst)
-            if p.get("tips") == "samaksa":
-                pk.apakspunkti = _samaksas_apakspunkti(defin, dati, rekv, nr, lauki, maks, trukst)
-            elif p.get("tips") == "kontakti":
-                k = defin["kontakti"]
-                pk.turpinajumi.append(T.aizpildit(k["pircejs"], lauki, dsk, trukst))
-                for pa, m in zip(dati.pardeveji, maks):
-                    pk.turpinajumi.append(T.aizpildit(k["pardevejs"], {**lauki, **pardeveja_lauki(pa, m)},
-                                                      False, trukst))
-            punkti.append(pk)
-        for j, t in enumerate(dati.papildu.get(s["id"], [])):
+            if p.get("tips") == "maksajums":   # punkts katram pārdevējam (ja summa > 0)
+                for i, m in enumerate(maks):
+                    if _maksajuma_summa(p.get("maksajums"), m) == 0:
+                        continue
+                    k += 1
+                    plans.append((sn, f"{sn}.{k}", p, i, ""))
+                    numuri.setdefault(p["id"], f"{sn}.{k}")
+                    if p.get("maksajums") == "rokas_nauda":
+                        rokas_nr[i] = f"{sn}.{k}"
+                continue
+            k += 1
+            plans.append((sn, f"{sn}.{k}", p, None, ""))
+            numuri.setdefault(p["id"], f"{sn}.{k}")
+        for t in dati.papildu.get(s["id"], []):
             if t.strip():
-                punkti.append(Punkts(f"papildu_{s['id']}_{j}", f"{sn}.{len(punkti) + 1}",
-                                     T.aizpildit(t, lauki, dsk, trukst)))
-        sadalas[s["id"]] = punkti
+                k += 1
+                plans.append((sn, f"{sn}.{k}", None, None, t))
+    lauki = {**lauki, **{f"nr:{pid}": nr for pid, nr in numuri.items()}}
+
+    # 2) teksti
+    sadalas: dict[str, list[Punkts]] = {s["id"]: [] for s in defin["sadalas"]}
+    for sn, nr, p, i, papildu_teksts in plans:
+        sid = defin["sadalas"][sn - 1]["id"]
+        if p is None:
+            sadalas[sid].append(Punkts(f"papildu_{sid}_{len(sadalas[sid])}", nr,
+                                       T.aizpildit(papildu_teksts, lauki, dsk, trukst)))
+            continue
+        if i is not None:   # maksājuma punkts vienam pārdevējam — vienskaitlī
+            pa, m = dati.pardeveji[i], maks[i]
+            lf = {**lauki, **pardeveja_lauki(pa, m), "rokas_punkts": rokas_nr.get(i, "")}
+            nos = {"ar_rokas_naudu" if m.rokas_nauda else "bez_rokas_naudas"}
+            tekst = T.aizpildit(dati.labojumi.get(p["id"]) or izveletais_variants(p, dati, nos)["teksts"],
+                                lf, False, trukst)
+            if dsk:
+                tekst = T.aizpildit(defin.get("samaksa", {}).get("pardeveja_prefikss", "{vards}: "), lf,
+                                    False, trukst) + tekst
+            sadalas[sid].append(Punkts(p["id"], nr, tekst))
+            continue
+        tekst = T.aizpildit(dati.labojumi.get(p["id"]) or izveletais_variants(p, dati)["teksts"], lauki, dsk, trukst)
+        pk = Punkts(p["id"], nr, tekst)
+        if p.get("tips") == "samaksa":
+            pk.apakspunkti = _samaksas_apakspunkti(defin, dati, rekv, nr, lauki, maks, trukst)
+        elif p.get("tips") == "kontakti":
+            kt = defin["kontakti"]
+            pk.turpinajumi.append(T.aizpildit(kt["pircejs"], lauki, dsk, trukst))
+            for pa, m in zip(dati.pardeveji, maks):
+                pk.turpinajumi.append(T.aizpildit(kt["pardevejs"], {**lauki, **pardeveja_lauki(pa, m)},
+                                                  False, trukst))
+        sadalas[sid].append(pk)
     return Sagatavots(puses_p, puses_f, sadalas, maks, sorted(set(trukst)))

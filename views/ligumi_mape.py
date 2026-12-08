@@ -5,11 +5,12 @@ from collections import defaultdict
 
 import streamlit as st
 
+from ligumu_gen.definicija import NOKLUSETAS_DEFINICIJAS
 from views.kopigi import glabatuve
 from views.ligumi_sagatavosana import STATUSI, ielasit_dict
 
 ss = st.session_state
-VEIDI = {"cirsmas_pirkums": "Cirsmas pirkuma līgumi"}
+VEIDI = {k: d.get("mape", d["nosaukums"]) for k, d in NOKLUSETAS_DEFINICIJAS.items()}
 
 
 def _atvert(id_: str) -> None:
@@ -21,6 +22,17 @@ def _atvert(id_: str) -> None:
     ielasit_dict(rec["dati"])
     ss.lg_id, ss.lg_statuss = rec["id"], rec["statuss"]
     ss.ligumi_rezims = "sagatavot"
+
+
+def _uz_pirkuma_ligumu(id_: str) -> None:
+    """Priekšlīguma dati -> jauns Cirsmas pirkuma līgums (rokas nauda kā samaksāta pēc priekšlīguma)."""
+    _atvert(id_)
+    if ss.get("ligumi_rezims") != "sagatavot":
+        return
+    ss.lg_prieksliguma_datums = None if ss.get("lg_e_paraksts", True) else ss.get("lg_datums")
+    ss.lg_veids, ss.lg_prieksligums = "cirsmas_pirkums", True
+    for k in ("lg_id", "lg_statuss", "lg_pielikumi", "lg_taksacija", "lg_datums"):
+        ss.pop(k, None)
 
 
 def _dzest(id_: str) -> None:
@@ -57,13 +69,16 @@ def lapa() -> None:
         with st.expander(f":material/folder: {VEIDI.get(veids, veids)} – {ipasums}  ({len(ligumi)})",
                          expanded=bool(meklet)):
             for r in ligumi:
-                k1, k2, k3, k4 = st.columns([4, 2, 1, 1], vertical_alignment="center")
+                k1, k2, k3, k4 = st.columns([4, 1.6, 1, 1], vertical_alignment="center")
                 ikona = "task" if r["statuss"] == "sagatavots" else "edit_note"
+                atverts = " · atvērts formā" if ss.get("lg_id") == r["id"] else ""
                 k1.markdown(f":material/{ikona}: **{r['nosaukums'] or '—'}**  \n"
                             f"<small>{STATUSI.get(r['statuss'], r['statuss'])} · mainīts {_laiks(r['mainits'])}"
-                            f" · {r['autors'] or '—'}</small>", unsafe_allow_html=True)
-                if ss.get("lg_id") == r["id"]:
-                    k2.caption(":material/edit: atvērts formā")
+                            f" · {r['autors'] or '—'}{atverts}</small>", unsafe_allow_html=True)
+                if r["veids"] == "cirsmas_prieksligums":
+                    k2.button(":material/arrow_forward: Pirkuma līgums", key=f"lgm_pl_{r['id']}",
+                              on_click=_uz_pirkuma_ligumu, args=(r["id"],), use_container_width=True,
+                              help="Jauns Cirsmas pirkuma līgums ar šī priekšlīguma datiem")
                 k3.button(":material/open_in_new: Atvērt", key=f"lgm_atv_{r['id']}", on_click=_atvert,
                           args=(r["id"],), use_container_width=True, type="primary")
                 if ss.get("lgm_apstiprinat") == r["id"]:

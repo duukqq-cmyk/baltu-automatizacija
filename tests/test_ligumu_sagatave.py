@@ -209,3 +209,52 @@ def test_apliecinajuma_pdf_pielikums():
     lig = docx.Document(io.BytesIO(next(b for k, b in faili.items() if k.endswith(".docx"))))
     assert len(lig.inline_shapes) == 1
     assert nolasit(buf.getvalue()).nr == ""
+
+
+def _prieks(n=1, tax=False, e=True) -> LigumaDati:
+    d = _dati(n, e)
+    d.veids, d.taksacija, d.prieksligums = "cirsmas_prieksligums", tax, False
+    d.cirsmas = [CirsmasRinda("56760040123", "12", "3", "Galvenā cirte", 1.8)]
+    return d
+
+
+def test_prieksligums_punkti_un_atsauces():
+    defin = definicija(None, "cirsmas_prieksligums")
+    sag = sagatavot(defin, _prieks(), REKV)
+    pr = {p.id: p for p in sag.sadalas["prieksmets"]}
+    sm = sag.sadalas["samaksa"]
+    assert "1.5. punktā" in pr["pirkuma_ligums"].teksts
+    assert pr["apliecinajumi"].teksts.startswith("Pārdevējs, sadarbojoties")
+    assert [p.id for p in sm][:4] == ["summa", "rokas_nauda", "atlikums", "iin"]
+    assert "Rokas naudu 200,00 EUR" in sm[1].teksts and "2.2.punktā" in sm[2].teksts
+    speks = next(p for p in sag.sadalas["citi"] if p.id == "speks")
+    assert "2.6.punktā" in speks.teksts
+    # taksācija -> cits 1.5. variants; vairāki pārdevēji -> maksājuma punkti katram, atsauces pārbīdās
+    sag = sagatavot(defin, _prieks(2, tax=True), REKV)
+    assert next(p for p in sag.sadalas["prieksmets"] if p.id == "apliecinajumi").teksts.startswith("Pircējs")
+    sm = sag.sadalas["samaksa"]
+    assert [p.id for p in sm].count("atlikums") == 2 and [p.id for p in sm].count("rokas_nauda") == 1
+    otrs = [p for p in sm if p.id == "atlikums"][1]
+    assert otrs.teksts.startswith("**Pēteris Kalns**") and "LV97UNLA" in otrs.teksts
+    neizp = next(p for p in sm if p.id == "rokas_neizpilde").numurs
+    assert f"{neizp}.punktā" in next(p for p in sag.sadalas["citi"] if p.id == "speks").teksts
+
+
+def test_prieksligums_dokumenti():
+    defin = definicija(None, "cirsmas_prieksligums")
+    faili = generet_paketi(defin, _prieks(e=False), REKV)
+    assert list(faili) == ["Cirsmas_prieksligums_Mežpurvi.docx"]          # bez akta/izziņas/iesnieguma
+    t = _docx_teksts(faili["Cirsmas_prieksligums_Mežpurvi.docx"])
+    assert "2026.gada 26.novembrī" in t and "Nogabala" in t and "{" not in t
+    faili = generet_paketi(defin, _prieks(tax=True), {**REKV, "iesniegums_epasts": "a@b.lv"})
+    t = _docx_teksts(faili["Cirsmas_prieksligums_Mežpurvi.docx"])
+    assert "Nogabala" not in t                                             # taksācija -> bez nogabaliem
+    ies = _docx_teksts(faili["Iesniegums_inventarizacijai_Mežpurvi.docx"])
+    assert "Anna Ozoliņa" in ies and "a@b.lv" in ies and "Sēlpils pagasts, Jēkabpils novads" in ies
+    assert "{{" not in ies
+
+
+def test_definiciju_tabula_saglaba_maksajuma_tipu():
+    defin = definicija(None, "cirsmas_prieksligums")
+    atj = no_tabulas(defin, uz_tabulu(defin))
+    assert atj["sadalas"] == defin["sadalas"]
