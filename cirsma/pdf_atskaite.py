@@ -16,8 +16,9 @@ from .formula import SUGU_NOSAUKUMI
 from .report import cirsmas_rindas, nog_nosaukums
 
 _FONTI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dati", "fonti")
-_KRASAS = {"Kailcirte": (255, 75, 75), "Kopšanas cirte": (245, 158, 11), "Izlases cirte": (168, 85, 247),
-           "Atdalošā josla": (120, 113, 108)}
+# Cirsmu skices krāsas — tās pašas kā kartē (karte/geometrija.STATUSI)
+_KRASAS = {"Kailcirte": (255, 75, 75), "Kailcirte pēc caurmēra": (190, 18, 60), "Kopšanas cirte": (37, 99, 235),
+           "Izlases cirte": (56, 189, 248), "Apaugums": (156, 163, 175), "Atdalošā josla": (245, 158, 11)}
 
 
 def _sk(v, dec=2) -> str:
@@ -109,11 +110,14 @@ def _skice(pdf: FPDF, objekti: list[dict], robezas: dict[str, dict] | None, augs
     pdf.set_font("DejaVu", "", 6.5)
     pdf.text(17 + garums_m * merogs, y + 1, f"{garums_m} m")
     x = 60
+    statusi = {o.get("statuss") for o, _ in obj}
     for nos, k in _KRASAS.items():
+        if nos not in statusi:
+            continue
         pdf.set_fill_color(*k)
         pdf.rect(x, y - 1.5, 3, 3, style="F")
         pdf.text(x + 4, y + 1, nos)
-        x += 32
+        x += 4 + pdf.get_string_width(nos) + 6
     pdf.ln(5)
 
 

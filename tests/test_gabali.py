@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from cirsma.cirtes import KAILCIRTES_VEIDI
 from cirsma.formula import parse_formula, piejaukums
 from cirsma.parser import parse_inventory_pdf
 from cirsma.rules import atlasit_kailcirtes
@@ -109,8 +110,9 @@ def test_vairaki_kvartali_netiek_jaukti():
     vertejumi = atlasit_kailcirtes(inv.nogabali)
     fin = aprekinat(vertejumi)
     cirt = [v for v in vertejumi if v.atlauta_kailcirte]
-    assert len([a for a in fin.apjomi if a.cirtes_veids == 'kailcirte']) == len(cirt)
-    assert {a.nogabals.apzimejums for a in fin.apjomi if a.cirtes_veids == 'kailcirte'} == {v.nogabals.apzimejums for v in cirt}
+    kailc = [a for a in fin.apjomi if a.cirtes_veids in KAILCIRTES_VEIDI]
+    assert len(kailc) == len(cirt)
+    assert {a.nogabals.apzimejums for a in kailc} == {v.nogabals.apzimejums for v in cirt}
     assert fin.kopejais_m3 == pytest.approx(sum(a.kopejais_m3 for a in fin.apjomi), abs=0.1)
 
 
@@ -147,7 +149,8 @@ def test_platiba_pa_cirtes_veidiem():
     assert kopa["Platība ha"] == round(sum(n.platiba_ha for n in inv.nogabali), 2)
     assert sum(r["Platība ha"] for r in rindas[:-1]) == pytest.approx(kopa["Platība ha"])
     assert rindas[0]["Cirtes veids"] == "Kailcirte"
-    assert rindas[0]["Platība ha"] == pytest.approx(
+    kailc = [r for r in rindas if r["Cirtes veids"] in ("Kailcirte", "Kailcirte pēc caurmēra")]
+    assert sum(r["Platība ha"] for r in kailc) == pytest.approx(
         sum(v.nogabals.platiba_ha for v in vertejumi if v.atlauta_kailcirte))
     assert any("(VMD plānots)" in r["Cirtes veids"] for r in rindas)
 

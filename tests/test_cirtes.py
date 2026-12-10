@@ -154,18 +154,63 @@ def test_cenraza_varianti():
     from cirsma.cenradis import Cenradis, CenrazaVarianti
     v = CenrazaVarianti.no_cenradis(Cenradis())
     assert v.kompozicija().uz_json() == Cenradis().uz_json()
-    v.izveidot("kailcirte", "Ziema")
-    v.sadalas["kailcirte"]["varianti"]["Ziema"]["matrica"]["P"]["Zāģbaļķi"] = [130, 0.7]
+    v.izveidot("sortimenti", "Ziema")
+    v.sadalas["sortimenti"]["varianti"]["Ziema"]["sortimenti"]["P"]["Zāģbaļķi"] = [130, 0.7, 0.0]
     assert v.kompozicija().cena("P", "Zāģbaļķi") == 100                      # noklusējums — Pamata
-    assert v.kompozicija({"kailcirte": "Ziema"}).cena("P", "Zāģbaļķi") == 130
-    v.iestatit_noklusejumu("kailcirte", "Ziema")
+    assert v.kompozicija({"sortimenti": "Ziema"}).cena("P", "Zāģbaļķi") == 130
+    v.iestatit_noklusejumu("sortimenti", "Ziema")
     assert v.kompozicija().cena("P", "Zāģbaļķi") == 130
     assert CenrazaVarianti.no_json(v.uz_json()).uz_json() == v.uz_json()
     with pytest.raises(ValueError):
-        v.dzest("kailcirte", "Ziema")                                        # noklusējumu nevar dzēst
+        v.dzest("sortimenti", "Ziema")                                       # noklusējumu nevar dzēst
     with pytest.raises(ValueError):
-        v.izveidot("kailcirte", "Ziema")                                     # dublikāts
-    v.parsaukt("kailcirte", "Ziema", "Ziema 2026")
-    assert v.noklusejums("kailcirte") == "Ziema 2026"
-    v.dzest("kailcirte", "Pamata")
-    assert v.nosaukumi("kailcirte") == ["Ziema 2026"]
+        v.izveidot("sortimenti", "Ziema")                                    # dublikāts
+    v.parsaukt("sortimenti", "Ziema", "Ziema 2026")
+    assert v.noklusejums("sortimenti") == "Ziema 2026"
+    v.dzest("sortimenti", "Pamata")
+    assert v.nosaukumi("sortimenti") == ["Ziema 2026"]
+
+
+def test_cenas_vienadas_visiem_cirtes_veidiem():
+    """Viena cena sortimentam visos cirtes veidos; iznākums — galvenā cirte vai kopšana."""
+    from cirsma.cenradis import Cenradis
+    from cirsma.cirtes import APAUGUMS, CIRSANAS_VEIDI, KAILCIRTE, KAILCIRTE_CAURM, KOPSANA
+    c = Cenradis()
+    for veids in CIRSANAS_VEIDI:
+        for kol, sort in c.matricas[veids].items():
+            for s, (cena, _) in sort.items():
+                assert cena == c.cena(kol, s)
+    assert c.matricas[KAILCIRTE] == c.matricas[KAILCIRTE_CAURM]
+    assert c.matricas[KOPSANA] == c.matricas[APAUGUMS]
+    assert "Zāģbaļķi" not in c.matricas[KOPSANA]["P"] and "Zāģbaļķi" in c.matricas[KAILCIRTE]["P"]
+    p = c.aprekina_parametri()
+    assert p["izdevumi_eur_m3"] == c.izdevumi and set(p["matricas"]) == set(CIRSANAS_VEIDI)
+
+
+def test_vecais_cenradis_tiek_parveidots():
+    """Saglabātie cenrāži vecajā formātā (matricas un izdevumi pa cirtes veidiem) atveras."""
+    from cirsma.cenradis import Cenradis, CenrazaVarianti
+    from cirsma.sortiment import NOKLUSEJUMA_KOPSANAS_MATRICA, NOKLUSEJUMA_MATRICA
+
+    def mj(m):
+        return {k: {s: list(x) for s, x in sort.items()} for k, sort in m.items()}
+    kail = mj(NOKLUSEJUMA_MATRICA)
+    kail["P"]["Zāģbaļķi"] = [111, 0.70]
+    vecs = {"matricas": {"kailcirte": kail, "kopsana": mj(NOKLUSEJUMA_KOPSANAS_MATRICA)},
+            "izdevumi": {"kailcirte": {"Koku ciršana": 12.0}, "kopsana": {"Koku ciršana": 15.0}},
+            "pelnas_rezerve": 0.15}
+    c = Cenradis.no_json(vecs)
+    assert c.cena("P", "Zāģbaļķi") == 111 and c.izdevumi == {"Koku ciršana": 12.0}
+    assert c.sortimenti["P"]["Tara"] == (60.0, 0.10, 0.40) and c.pelnas_rezerve == 0.15
+    # Vecie varianti: cilnes kailcirte / kopsana / izlases / izdevumi -> sortimenti / izdevumi
+    vv = {"sadalas": {
+        "kailcirte": {"noklusejums": "Ziema", "varianti": {"Pamata": {"matrica": mj(NOKLUSEJUMA_MATRICA)},
+                                                           "Ziema": {"matrica": kail}}},
+        "kopsana": {"noklusejums": "Pamata", "varianti": {"Pamata": {"matrica": mj(NOKLUSEJUMA_KOPSANAS_MATRICA)}}},
+        "izdevumi": {"noklusejums": "Pamata", "varianti": {"Pamata": {
+            "izdevumi": {"kailcirte": {"Koku ciršana": 13.0}}, "pelnas_rezerve": 0.1}}}}}
+    v = CenrazaVarianti.no_json(vv)
+    assert v.nosaukumi("sortimenti") == ["Pamata", "Ziema"] and v.noklusejums("sortimenti") == "Ziema"
+    assert v.kompozicija().cena("P", "Zāģbaļķi") == 111
+    assert v.kompozicija().izdevumi == {"Koku ciršana": 13.0}
+    assert "kailcirte" not in v.uz_json()["sadalas"]

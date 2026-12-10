@@ -124,6 +124,10 @@ class Glabatuve:
                 "CREATE TABLE IF NOT EXISTS ligumi (id TEXT PRIMARY KEY, veids TEXT NOT NULL, ipasums TEXT, "
                 "nosaukums TEXT, statuss TEXT, izveidots TEXT NOT NULL, mainits TEXT NOT NULL, autors TEXT, "
                 "dati TEXT NOT NULL)",
+                # Excel akti, kas jānogādā uzņēmuma tīkla mapē (to dara scripts/eksports_uz_mapi.py
+                # datorā uzņēmuma tīklā): saturs tiek dzēsts, kad fails mapē saglabāts
+                f"CREATE TABLE IF NOT EXISTS eksporti (id TEXT PRIMARY KEY, faila_nosaukums TEXT NOT NULL, "
+                f"saturs {blob}, izveidots TEXT NOT NULL, autors TEXT, avots_id TEXT, saglabats TEXT, kluda TEXT)",
             ):
                 cur.execute(ddl)
 
@@ -135,7 +139,8 @@ class Glabatuve:
             return None
         return {"vertiba": json.loads(r[0]), "mainits": r[1], "autors": r[2]}
 
-    def saglabat_iestatijumu(self, atslega: str, vertiba, autors: str | None = None) -> None:
+    def saglabat_iestatijumu(self, atslega: str, vertiba, autors: str | None = None,
+                             vesture: bool = True) -> None:
         teksts = json.dumps(vertiba, ensure_ascii=False)
         laiks = _tagad()
         if self.ir_postgres:
@@ -145,6 +150,8 @@ class Glabatuve:
         else:
             sql = "INSERT OR REPLACE INTO iestatijumi (atslega, vertiba, mainits, autors) VALUES (?, ?, ?, ?)"
         self._izpildit(sql, (atslega, teksts, laiks, autors))
+        if not vesture:
+            return
         self._izpildit("INSERT INTO iestatijumu_vesture (atslega, vertiba, mainits, autors) VALUES (?, ?, ?, ?)",
                        (atslega, teksts, laiks, autors))
 
@@ -233,6 +240,36 @@ class Glabatuve:
 
     def dzest_ligumu(self, id_: str) -> None:
         self._izpildit("DELETE FROM ligumi WHERE id = ?", (id_,))
+
+    # --- eksporti uz tīkla mapi -----------------------------------------------
+    def pievienot_eksportu(self, faila_nosaukums: str, saturs: bytes, autors: str | None = None,
+                           avots_id: str | None = None) -> str:
+        """Ieliek failu rindā uz tīkla mapi. Tā paša darba (avots_id) vēl nesaglabātās versijas aizstāj."""
+        if avots_id:
+            self._izpildit("DELETE FROM eksporti WHERE avots_id = ? AND saglabats IS NULL", (avots_id,))
+        id_ = uuid.uuid4().hex[:12]
+        self._izpildit("INSERT INTO eksporti (id, faila_nosaukums, saturs, izveidots, autors, avots_id) "
+                       "VALUES (?, ?, ?, ?, ?, ?)", (id_, faila_nosaukums, saturs, _tagad(), autors, avots_id))
+        return id_
+
+    def gaidosie_eksporti(self, limits: int = 50) -> list[dict]:
+        r = self._izpildit("SELECT id, faila_nosaukums, saturs, izveidots, autors FROM eksporti "
+                           "WHERE saglabats IS NULL ORDER BY izveidots LIMIT ?", (limits,), visi=True)
+        return [{"id": x[0], "faila_nosaukums": x[1], "saturs": bytes(x[2]) if x[2] else b"",
+                 "izveidots": x[3], "autors": x[4]} for x in r]
+
+    def atzimet_eksportu(self, id_: str, kluda: str | None = None) -> None:
+        """Saglabāts mapē -> saturs tiek dzēsts; kļūda -> paliek rindā (mēģinās vēlreiz)."""
+        if kluda:
+            self._izpildit("UPDATE eksporti SET kluda = ? WHERE id = ?", (kluda[:500], id_))
+        else:
+            self._izpildit("UPDATE eksporti SET saglabats = ?, saturs = NULL, kluda = NULL WHERE id = ?",
+                           (_tagad(), id_))
+
+    def eksporta_statuss(self, id_: str) -> dict | None:
+        x = self._izpildit("SELECT faila_nosaukums, izveidots, saglabats, kluda FROM eksporti WHERE id = ?",
+                           (id_,), viens=True)
+        return {"faila_nosaukums": x[0], "izveidots": x[1], "saglabats": x[2], "kluda": x[3]} if x else None
 
 
 _GLABATUVE: Glabatuve | None = None

@@ -83,6 +83,7 @@ def _atvert() -> str:
 
     if veids == "novertejums":
         ss.nov_faili_sesija = faili
+        ss.nov_ocr_lab = copy.deepcopy(d.get("ocr_labojumi") or {})
         ss.pv_ielad_novertejums = ielad
         ss.mezs_avots = AVOTS_NOVERTEJUMS
         return "views/mezs.py"
@@ -96,8 +97,19 @@ def _atvert() -> str:
     if veids == "karte":
         ss.karte_objekti = copy.deepcopy(d.get("objekti") or [])
         ss.karte_versija = ss.get("karte_versija", 0) + 1
-        ss.karte_tikai = d.get("karte_tikai", True)
-        ss.karte_visi = d.get("karte_visi", True)
+        ss.karte_rindu_lab = copy.deepcopy(d.get("rindu_labojumi") or {})
+        ss.karte_tabula_v = ss.get("karte_tabula_v", 0) + 1
+        ss.pop("karte_pedejais_eksports", None)
+        akts = d.get("akts") or {}
+        for k in ("akts_nosaukums", "akts_novads", "akts_pagasts", "akts_pievesana", "akts_komentari",
+                  "akts_ierobezojumi"):
+            ss[k] = akts.get(k) or ""
+        for k in ("akts_cirsma_eur", "akts_ipasums_eur", "akts_attalums"):
+            ss[k] = akts.get(k)
+        if not akts:                              # vecāki saglabātie darbi — nosaukums no saraksta
+            ss.akts_nosaukums = ier["nosaukums"].split(" · ")[0] if " · " in ier["nosaukums"] else ""
+        if not ier["pdf"]:
+            ss.pop("inv_pdf", None)
         kadastri = d.get("kadastri") or ([d["kadastrs"]] if d.get("kadastrs") else [])
         ss.karte_zv = []
         if kadastri:
@@ -106,7 +118,6 @@ def _atvert() -> str:
             ss.karte_atvert_skats = d["skats"]
         ss.karte_pietuvinat = not d.get("skats")
         ss.pv_ielad_karte = ielad
-        ss.priekvertejums_gaida = ielad          # ja no kartes atvērs kalkulatorā
         return "views/karte.py"
 
     labojumi = pv.labojumi_no_json(d.get("labojumi"))

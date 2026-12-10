@@ -25,17 +25,26 @@ from dataclasses import dataclass
 # ---------------------------------------------------------------------------
 
 KAILCIRTE = "kailcirte"
+KAILCIRTE_CAURM = "kailcirte_caurm"   # kailcirte, kas atļauta pēc valdaudzes caurmēra (nevis vecuma)
 KOPSANA = "kopsana"
 IZLASES = "izlases"
+APAUGUMS = "apaugums"                 # lauksaimniecības zemes apaugums — visa krāja, bez platības limita
 NECIRST = "nav"
 
 CIRTES_NOSAUKUMI = {
     KAILCIRTE: "Kailcirte",
+    KAILCIRTE_CAURM: "Kailcirte pēc caurmēra",
     KOPSANA: "Kopšanas cirte",
     IZLASES: "Izlases cirte",
+    APAUGUMS: "Apaugums",
     NECIRST: "Necirst",
 }
 NOSAUKUMS_UZ_VEIDU = {v: k for k, v in CIRTES_NOSAUKUMI.items()}
+
+CIRSANAS_VEIDI = (KAILCIRTE, KAILCIRTE_CAURM, KOPSANA, IZLASES, APAUGUMS)
+KAILCIRTES_VEIDI = (KAILCIRTE, KAILCIRTE_CAURM)          # platību ierobežo meža tips
+VISA_KRAJA_VEIDI = (KAILCIRTE, KAILCIRTE_CAURM, APAUGUMS)  # apjoms = krāja × platība
+SKERSLAUKUMA_VEIDI = (KOPSANA, IZLASES)                   # apjoms = izcērtamais G × veidaugstums × platība
 
 
 @dataclass
@@ -231,6 +240,14 @@ _VH_SUGA = {
     "Os": "osis", "B": "bērzs", "M": "melnalksnis", "Ma": "melnalksnis",
     "L": "liepa", "A": "apse", "Ba": "baltalksnis",
 }
+
+
+def kraja_pec_skerslaukuma(suga: str, augstums: float | None, g: float | None) -> float | None:
+    """Krāja m³/ha = šķērslaukums × veidaugstums (pēc valdošās sugas un augstuma)."""
+    if g is None or augstums is None:
+        return None
+    vh = veidaugstums(suga, augstums)
+    return round(g * vh[0], 1) if vh else None
 
 
 def veidaugstums(suga: str, augstums: float | None) -> tuple[float, str] | None:

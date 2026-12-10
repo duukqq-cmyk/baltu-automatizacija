@@ -1,34 +1,22 @@
-"""Cirsmas pārrēķins pēc kartē uzmērītajām platībām.
+"""Kartes cirsmu palīgi: automātiski iezīmētās cirsmas, sadale ar atdalošo joslu, brīdinājumi.
 
-Kartes laukumu piesaista inventarizācijas nogabalam (pēc apzīmējuma, piem.
-"3.kv. 12"). Laukumi ar statusu "Kailcirte" veido cirsmu: piesaistītā nogabala
-platība = kartē uzmērīto laukumu summa, nogabals tiek iekļauts cirsmā. Pārējos
-nogabalus var izslēgt (režīms "tikai kartē atzīmētie"). Aprēķins izmanto tos
-pašus moduļus kā Meža inventarizācijas sadaļa (labojumi -> vērtējums -> finanses).
+Aprēķins pēc kartes (laukums × nogabals rindas, labojumi, finanses) — karte/cirsmas.py.
 """
 from __future__ import annotations
 
-import copy
-from dataclasses import dataclass
-
 from cirsma.cirtes import (
-    IZLASES, KAILCIRTE, KOPSANA, NOKLUSEJUMA_NOTEIKUMI, Noteikumi, blakus_grupas,
-    max_kailcirtes_platiba, sadalit_kailcirtes,
+    KAILCIRTES_VEIDI, KOPSANA, NOKLUSEJUMA_NOTEIKUMI, Noteikumi, blakus_grupas, max_kailcirtes_platiba,
+    sadalit_kailcirtes,
 )
-from cirsma.labojumi import Labojums, nogabala_atslega, novertet_ar_labojumiem
 from cirsma.parser import Inventarizacija
 from cirsma.rules import novertet_nogabalu
-from cirsma.sortiment import FinansuRezultats, aprekinat, vertejuma_apjoms
 
-from .geometrija import (
-    ir_laukums, jauns_objekts, lks_geometrija, mervienibas, sadalit_poligonu, wgs_geometrija,
-)
+from .cirsmas import CIRTES_STATUSI, KAILCIRTES_STATUSI, VEIDS_STATUSS, nozimiga_dala
+from .geometrija import ir_laukums, jauns_objekts, lks_geometrija, mervienibas, sadalit_poligonu, wgs_geometrija
 
 CIRSMAS_STATUSS = "Kailcirte"
 JOSLAS_STATUSS = "Atdalošā josla"
-# Kartes objekta statuss -> cirtes veids aprēķinā
-STATUSS_VEIDS = {"Kailcirte": KAILCIRTE, "Kopšanas cirte": KOPSANA, "Izlases cirte": IZLASES}
-VEIDS_STATUSS = {v: k for k, v in STATUSS_VEIDS.items()}
+STATUSS_VEIDS = CIRTES_STATUSI
 
 
 def nogabalu_saraksts(inv: Inventarizacija) -> dict[str, str]:
@@ -44,10 +32,6 @@ def nogabalu_saraksts(inv: Inventarizacija) -> dict[str, str]:
             dalas.append(n.zemes_veids)
         rez[n.apzimejums] = f"{n.apzimejums} · " + " · ".join(dalas)
     return rez
-
-
-MIN_DALA_HA = 0.01        # mazākas pārklāšanās ar nogabalu ir zīmēšanas neprecizitāte
-MIN_DALA_PROC = 0.02      # ... vai < 2 % no nogabala platības
 
 
 def uzmeritas_dalas(objekti: list[dict], nogabalu_robezas: dict[str, dict] | None = None,
@@ -69,11 +53,12 @@ def uzmeritas_dalas(objekti: list[dict], nogabalu_robezas: dict[str, dict] | Non
         if not robezas_lks:
             continue
         g = lks_geometrija(o["geometry"])
+        kopa = g.area / 10_000
         for apz, ng in robezas_lks.items():
             if not g.intersects(ng):
                 continue
             ha = g.intersection(ng).area / 10_000
-            if ha >= MIN_DALA_HA and ha >= MIN_DALA_PROC * ng.area / 10_000:
+            if nozimiga_dala(ha, ng.area / 10_000, kopa):
                 rez.setdefault(apz, []).append(ha)
     return {k: [round(x, 2) for x in v] for k, v in rez.items()}
 
@@ -86,61 +71,12 @@ def uzmeritas_platibas(objekti: list[dict], nogabalu_robezas: dict[str, dict] | 
 
 def uzmeritas_visas(objekti: list[dict], nogabalu_robezas: dict[str, dict] | None = None
                     ) -> dict[str, float]:
-    """Visu cirtes statusu (kailcirte, kopšana, izlases) uzmērītās platības pa nogabaliem."""
+    """Visu cirtes statusu uzmērītās platības pa nogabaliem."""
     rez: dict[str, float] = {}
     for statuss in STATUSS_VEIDS:
         for k, ha in uzmeritas_platibas(objekti, nogabalu_robezas, statuss).items():
             rez[k] = round(rez.get(k, 0.0) + ha, 2)
     return rez
-
-
-def objekta_sadalijums(obj: dict, nogabalu_robezas: dict[str, dict]) -> dict[str, float]:
-    """Viena laukuma platība pa nogabaliem (tabulai)."""
-    o = dict(obj, statuss=CIRSMAS_STATUSS)
-    return uzmeritas_platibas([o], nogabalu_robezas)
-
-
-def labojumi_no_kartes(
-    inv: Inventarizacija,
-    objekti: list[dict],
-    esosie: dict[str, Labojums] | None = None,
-    tikai_atzimetie: bool = True,
-    nogabalu_robezas: dict[str, dict] | None = None,
-    ieklaut_neatbilstosos: bool = False,
-) -> dict[str, Labojums]:
-    """Esošie labojumi + kartes uzmērījumi (platība, iekļaušana cirsmā).
-
-    Kartē atzīmēts nogabals cirsmā tiek iekļauts tikai tad, ja tas atbilst kailcirtes
-    kritērijiem (vai `ieklaut_neatbilstosos`) — citādi, piem., zīmējot visu zemes
-    vienību, cirsmā nonāktu arī jaunaudzes.
-    """
-    labojumi = copy.deepcopy(esosie or {})
-    pa_veidiem = {veids: uzmeritas_dalas(objekti, nogabalu_robezas, statuss)
-                  for statuss, veids in STATUSS_VEIDS.items()}
-    for i, n in enumerate(inv.nogabali):
-        atsl = nogabala_atslega(i)
-        # nogabalam — tas cirtes veids, kura laukums tajā ir lielākais
-        kandidati = {veids: d[n.apzimejums] for veids, d in pa_veidiem.items() if n.apzimejums in d}
-        if kandidati:
-            veids = max(kandidati, key=lambda k: sum(kandidati[k]))
-            dalas = kandidati[veids]
-            lab = labojumi.setdefault(atsl, Labojums())
-            lab.platiba_ha = round(sum(dalas), 2)
-            lab.apjoms_m3 = None          # apjoms jāpārrēķina no jaunās platības
-            lab.kailcirte = None
-            if veids == KAILCIRTE:
-                v = novertet_nogabalu(n)
-                atbilst = bool(v and v.atlauta_kailcirte)
-                lab.cirtes_veids = KAILCIRTE if (atbilst or ieklaut_neatbilstosos) else "nav"
-                lab.kailcirtes_dalas = list(dalas)
-            else:
-                lab.cirtes_veids = veids
-                lab.kailcirtes_dalas = None
-        elif tikai_atzimetie:
-            lab = labojumi.setdefault(atsl, Labojums())
-            lab.kailcirte = None
-            lab.cirtes_veids = "nav"
-    return {k: v for k, v in labojumi.items() if not v.tukss()}
 
 
 def automatiskas_cirsmas(inv: Inventarizacija, nogabalu_robezas: dict[str, dict],
@@ -158,26 +94,28 @@ def automatiskas_cirsmas(inv: Inventarizacija, nogabalu_robezas: dict[str, dict]
         if apz in (izlaist or set()) or apz not in nogabalu_robezas:
             continue
         v = novertet_nogabalu(n, nt=nt)
-        if v is None or v.cirtes_veids not in (KAILCIRTE, KOPSANA):
+        if v is None or not v.cirtams:
             continue
         g = lks_geometrija(nogabalu_robezas[apz])
         if v.cirtes_veids == KOPSANA:
             objekti.append(jauns_objekts(wgs_geometrija(g), f"Kopšana {apz}", statuss="Kopšanas cirte"))
             continue
+        if v.cirtes_veids not in KAILCIRTES_VEIDI:     # izlases / apaugumu sistēma pati neiezīmē
+            continue
         max_ha, _ = max_kailcirtes_platiba(n.meza_tips, nt)
-        objekti += sagriezt_kailcirti(g, max_ha, nt, apz)
+        objekti += sagriezt_kailcirti(g, max_ha, nt, apz, statuss=VEIDS_STATUSS[v.cirtes_veids])
     return objekti
 
 
 def sagriezt_kailcirti(g, max_ha: float, nt: Noteikumi = NOKLUSEJUMA_NOTEIKUMI,
-                       apz: str = "") -> list[dict]:
+                       apz: str = "", statuss: str = CIRSMAS_STATUSS) -> list[dict]:
     """LKS-92 laukums -> kailcirte(s) ≤ max_ha + atdalošās joslas (+ neizcērtams atlikums)."""
     nos = f" {apz}" if apz else ""
     platiba = g.area / 10_000
     cirtes, _ = sadalit_kailcirtes(platiba, max_ha, nt)
     if len(cirtes) == 1:
         if platiba <= max_ha + 0.005:
-            return [jauns_objekts(wgs_geometrija(g), f"Cirsma{nos}", statuss=CIRSMAS_STATUSS)]
+            return [jauns_objekts(wgs_geometrija(g), f"Cirsma{nos}", statuss=statuss)]
         platibas = [cirtes[0]]
     else:
         platibas = []
@@ -192,7 +130,7 @@ def sagriezt_kailcirti(g, max_ha: float, nt: Noteikumi = NOKLUSEJUMA_NOTEIKUMI,
         if i < len(platibas) and i % 2 == 0:
             nr += 1
             suff = f" ({nr})" if len(cirtes) > 1 else ""
-            rez.append(jauns_objekts(wgs_geometrija(gab), f"Cirsma{nos}{suff}", statuss=CIRSMAS_STATUSS))
+            rez.append(jauns_objekts(wgs_geometrija(gab), f"Cirsma{nos}{suff}", statuss=statuss))
         elif i < len(platibas):
             rez.append(jauns_objekts(wgs_geometrija(gab), f"Josla{nos}", statuss=JOSLAS_STATUSS,
                                      piezimes="Atdalošā josla starp kailcirtēm (netiek cirsta)"))
@@ -220,7 +158,8 @@ def sadalit_objektu(o: dict, inv: Inventarizacija | None, nogabalu_robezas: dict
     if g.area / 10_000 <= max_ha + 0.005:
         return [o]
     nos = o["nosaukums"].removeprefix("Cirsma").strip() or (apz or "")
-    return sagriezt_kailcirti(g, max_ha, nt, nos)
+    statuss = o["statuss"] if o.get("statuss") in KAILCIRTES_STATUSI else CIRSMAS_STATUSS
+    return sagriezt_kailcirti(g, max_ha, nt, nos, statuss=statuss)
 
 
 def blakus_kailcirsu_bridinajumi(objekti: list[dict], inv: Inventarizacija | None,
@@ -230,7 +169,7 @@ def blakus_kailcirsu_bridinajumi(objekti: list[dict], inv: Inventarizacija | Non
 
     Limits — stingrākais no meža tipiem, kuros atrodas laukumi.
     """
-    laukumi = {o["id"]: o for o in objekti if o.get("statuss") == CIRSMAS_STATUSS and ir_laukums(o)}
+    laukumi = {o["id"]: o for o in objekti if o.get("statuss") in KAILCIRTES_STATUSI and ir_laukums(o)}
     if not laukumi:
         return []
     geom = {k: lks_geometrija(o["geometry"]) for k, o in laukumi.items()}
@@ -261,66 +200,3 @@ def blakus_kailcirsu_bridinajumi(objekti: list[dict], inv: Inventarizacija | Non
 def shapely_union_ha(geoms) -> float:
     from shapely.ops import unary_union  # noqa: PLC0415
     return unary_union(geoms).area / 10_000
-
-
-def _piezime(v, atzimets: bool) -> str:
-    if not atzimets and not v.cirtams:
-        return "Nav atzīmēts kartē — izslēgts no cirsmas"
-    if atzimets and not v.cirtams:
-        return "⚠ Atzīmēts kartē, bet neatbilst kailcirtes kritērijiem — cirsmā nav iekļauts"
-    bridin = [b for b in v.bridinajumi if b.startswith("⚠") and ("Kartē" in b or "nevar" in b)]
-    if bridin:
-        return "; ".join(bridin)
-    if atzimets and "pēc kritērijiem neatbilst" in v.pamatojums:
-        return "⚠ Atzīmēts kartē, bet pēc kailcirtes kritērijiem neatbilst: " + \
-            v.pamatojums.split("neatbilst:", 1)[-1].rstrip(")").strip()
-    return ""
-
-
-@dataclass
-class Salidzinajums:
-    pirms: FinansuRezultats
-    pec: FinansuRezultats
-    rindas: list[dict]
-
-
-def salidzinat(
-    inv: Inventarizacija,
-    objekti: list[dict],
-    esosie: dict[str, Labojums] | None = None,
-    tikai_atzimetie: bool = True,
-    nogabalu_robezas: dict[str, dict] | None = None,
-    ieklaut_neatbilstosos: bool = False,
-    nt: Noteikumi | None = None,
-    **aprekina_parametri,
-) -> Salidzinajums:
-    """Aprēķins pirms (PDF + esošie labojumi) un pēc kartes uzmērījumiem."""
-    v_pirms = novertet_ar_labojumiem(inv.nogabali, esosie or {}, nt)
-    jaunie = labojumi_no_kartes(inv, objekti, esosie, tikai_atzimetie, nogabalu_robezas,
-                                ieklaut_neatbilstosos)
-    v_pec = novertet_ar_labojumiem(inv.nogabali, jaunie, nt)
-    fin_pirms = aprekinat(v_pirms, **aprekina_parametri)
-    fin_pec = aprekinat(v_pec, **aprekina_parametri)
-    platibas = uzmeritas_visas(objekti, nogabalu_robezas)
-
-    pirms_pec_idx = {v.indekss: v for v in v_pirms}
-    rindas = []
-    for v in v_pec:
-        a = pirms_pec_idx.get(v.indekss)
-        n, n0 = v.nogabals, (a.nogabals if a else None)
-        if not (v.cirtams or (a and a.cirtams) or n.apzimejums in platibas):
-            continue
-        apj_pirms = vertejuma_apjoms(a)[0] if a and a.cirtams else 0.0
-        apj_pec = vertejuma_apjoms(v)[0] if v.cirtams else 0.0
-        rindas.append({
-            "Nogabals": n.apzimejums,
-            "Platība inventarizācijā ha": n0.platiba_ha if n0 else None,
-            "Uzmērīts kartē ha": platibas.get(n.apzimejums),
-            "Cirte pirms": a.cirtes_nosaukums if a else "—",
-            "Cirte pēc": v.cirtes_nosaukums,
-            "Apjoms pirms m³": round(apj_pirms, 1),
-            "Apjoms pēc m³": round(apj_pec, 1),
-            "Starpība m³": round(apj_pec - apj_pirms, 1),
-            "Piezīme": (_piezime(v, n.apzimejums in platibas)),
-        })
-    return Salidzinajums(fin_pirms, fin_pec, rindas)

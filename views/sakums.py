@@ -11,8 +11,8 @@ from views.ikonas import SADALAS, sadalas_ik
 # (sadaļas atslēga, virsraksts, apraksts, rezultāts)
 KARTITES: list[tuple[str, str, str, str]] = [
     ("mezs", "Meža inventarizācija",
-     "Augšupielādē inventarizācijas PDF — katram nogabalam nosaka cirtes veidu, aprēķina apjomu "
-     "pa sugām un sortimentiem un maksimālo cirsmas iegādes summu.",
+     "Inventarizācijas PDF vai cirsmas novērtējums (arī skenēts vai foto) — katram nogabalam nosaka "
+     "cirtes veidu, aprēķina apjomu pa sugām un sortimentiem un maksimālo cirsmas iegādes summu.",
      "gala atskaite ekrānā, PDF un Excel; saglabājama pēc kadastra nr."),
     ("ligumi", "Līgumi",
      "Sagatavo Cirsmas pirkuma līgumu no formas — ar vienu vai vairākiem pārdevējiem, punktu variantiem "
@@ -23,9 +23,9 @@ KARTITES: list[tuple[str, str, str, str]] = [
      "(1 kadastra nr. = 1 lead) un aprēķina piltuves metrikus.",
      "metriki ekrānā un pa agentiem, Excel un teksta atskaite."),
     ("karte", "Karte (beta)",
-     "Ortofoto, LiDAR veģetācijas augstums, VMD mežaudžu plāns un kadastrs vienā kartē. "
-     "Zīmē un mēri cirsmas, importē KML, piesaisti laukumus nogabaliem.",
-     "apjoms un iegādes summa pēc uzmērītajām platībām."),
+     "Ortofoto, VMD nogabali un izlīdzinātie veģetācijas vainagi. Iezīmē cirsmas kartē vai importē "
+     "KML / GeoJSON / SHP; labo formulu, H, G un cirtes veidu zem kartes.",
+     "gala atskaite un provizoriskā akta Excel ar MZP."),
     ("saglabatie", "Saglabātie darbi",
      "Visi saglabātie darbi vienuviet — inventarizācijas, kartes aprēķini, novērtējumi un "
      "līgumi. Meklē pēc kadastra nr., atver un turpini darbu.",
