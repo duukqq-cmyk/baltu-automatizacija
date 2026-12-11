@@ -169,9 +169,10 @@ def _punktu_redaktors(defin_id: str, visas: dict) -> None:
         "pardeveja_prefikss": "Pārdevēja vārds maksājuma punktā (vairāki)",
         "rokas_nauda": "Rokas nauda (ja bija priekšlīgums)", "atlikums_pec_rokas": "Pārskaitījums pēc rokas naudas",
         "atlikums": "Pārskaitījums (bez priekšlīguma)", "iin": "IIN",
+        "pec_tabulas": "Piezīme aiz cirsmu tabulas (tukšs — nav piezīmes)",
     }
     virsraksti = {"ievads": "Līguma puses", "samaksa": "Samaksas teksti katram pārdevējam",
-                  "kontakti": "Kontaktpersonu rindas"}
+                  "kontakti": "Kontaktpersonu rindas", "teksti": "Citi teksti"}
     for grupa, gv in virsraksti.items():
         if not defin.get(grupa):
             continue

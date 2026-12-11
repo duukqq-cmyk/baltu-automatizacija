@@ -277,6 +277,8 @@ CIRSMAS_PRIEKSLIGUMS: dict = {
     "cirtes_veidi": "cirtes_veidi_prieksligums",
     "ievads": copy.deepcopy(CIRSMAS_PIRKUMS["ievads"]),
     "samaksa": {"pardeveja_prefikss": "**{vards}**: "},   # vairākiem pārdevējiem maksājumu punktos
+    "teksti": {"pec_tabulas": "**Piezīme:** Pēc iestigošanas Cirsmas platība var mainīties 10 % robežās, savukārt "
+                              "cirtes veids un nogabalu numerācija var tikt precizēta cirsmu sagatavošanas procesā."},
     "kontakti": copy.deepcopy(CIRSMAS_PIRKUMS["kontakti"]),
     "sadalas": [
         {"id": "prieksmets", "virsraksts": "Līguma priekšmets", "punkti": [

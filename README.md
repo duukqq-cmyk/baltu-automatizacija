@@ -269,6 +269,61 @@ Demo režīms (`atskaites/demo.py`) ļauj sadaļu izmēģināt bez tokena.
   kā Meža inventarizācijas sadaļā; platība ir figūras platība kartē (nogabals netiek sadalīts
   automātiski — kailcirti virs limita sadali kartē ar atdalošo joslu, sistēma brīdina).
 
+## 5. modulis: ✏️ Cirsmas skice
+
+Sadaļa **Cirsmas skice** (`views/skice.py`, loģika `skice/`) — cirsmas robeža → A4 PDF skice ar
+virsotņu koordinātu tabulu, mērogā, ar ziemeļu bultu, lineāro mērogu un apliecinājumu.
+
+- **Ievade:** KML / KMZ (poligoni ar caurumiem, MultiGeometry, līnijas un GPS trases `gx:Track`;
+  ja failā ir tikai punkti — kontūra no tiem), SHP (ZIP vai atsevišķi faili; LKS-92 abi varianti —
+  False Northing −6 000 000 un 0, LKS-2020, WGS84; bez `.prj` — pēc koordinātām), GeoJSON, kā arī
+  **laukumi no Kartes** (nolasa `karte_objekti`, Karti nemaina). Kvartālu, nogabalu, kadastru un
+  īpašumu ņem no atribūtiem vai nosaukuma (`12/5`, `kv. 12 nog. 6, 7`, `3.kv. 12`).
+- **Koordinātas:** LKS-92 TM vai **LKS-2020 TM** — pārrēķins ar LĢIA oficiālo NTv2 virsmu
+  `dati/lks/LKS92toLKS2020NTv2.gsb` (2023-07-11), bez interneta; pārbaudīts pret PROJ. Tabulā X/Y
+  secību var mainīt; zem tabulas norādīta sistēma.
+- **Kontūra:** numerācija pulksteņrādītāja virzienā no ZR stūra (vai kā failā), bez atkārtota beigu
+  punkta; vienkāršošana GPS trasēm (Duglass–Pekers, brīdina, ja platība mainās > 0,5 %); pārbaudes —
+  robeža krusto sevi, nenoslēgta līnija, kadastrā ne 11 cipari, ārpus Latvijas.
+- **Mērogs:** vienmēr 1:5000 (iesniegšanai); savām vajadzībām var izvēlēties 1:1000–1:25000. Ja cirsma
+  neietilpst lapā, rīks brīdina. Gara tabula sadalās divās kolonnās vai turpinās nākamajā lapā.
+- **Fona karte:** LVM GEO ortofoto vai topokarte, virsū kadastra robežas / VMD nogabali (tie paši slāņi
+  kā Kartē, `karte/slani.py`); pieprasa serveris, ja vajag — caur `VZD_PROXY`.
+- **Rezultāts:** PDF (viena vai visas cirsmas vienā failā), SHP slānis (visas cirsmas ar platību un
+  atribūtiem, izvēlētajā sistēmā) un koordinātas CSV. Nākamās cirsmas manto aizpildītos laukus.
+
+## 6. modulis: 💶 Gala vērtējums
+
+Sadaļa **Gala vērtējums** (`views/gala_vertejums.py`, loģika `gala_vertejums/`) — aizpildīts
+**apsekošanas akts** (Excel, lapa "Apsekošana") → `Īpašuma_nosaukums_Kadastra_numurs_Gala_vērtējums.xlsx`.
+Prasības: I. Salinieks (SIA "Baltu Koks"), 2026. g. decembris. Pārējās sadaļas un to cenrādis netiek
+ietekmēti.
+
+- **Nolasīšana** (`akts.py`): lauki pēc etiķetēm, ne fiksētām adresēm; 4 ciršu bloki (kailcirte, kopšanas,
+  izlases, apaugums) — platība, sugu cērtamie m³, sortimentu %; apstākļi, sagatavošanas darbi, komentāri,
+  nogabalu ierobežojumi. Akta nosauktie diapazoni netiek lietoti (daļa norāda uz nepareizām šūnām).
+  Sortimentu grupas: A klase + finieris A/B/C + ZB → zāģbaļķis/finieris; gulsnis; SB; tara; PM;
+  kamīnmalka + malka. Apsekotāja apjomi netiek mainīti.
+- **Aprēķins** (`aprekins.py`, tas pats Excel formulās): sortimenta m³ = sugas m³ × %; ieņēmumi = m³ × cena;
+  izstrāde / transports = sugas m³ × €/m³; vērtība uz celma = ieņēmumi − izmaksas; koksnes pirkuma cena =
+  vērtība × (1 − peļņas norma); gala cena = koksnes cena + platība × zemes cena − papildu izmaksas.
+- **Excel** (`excel.py`): Kopsavilkums, Cenas_sortimenti, lapa katram paredzētajam cirtes veidam,
+  Avots_piezīmes. Visi aprēķini — formulas; dzeltenās šūnas maināmas (cenas, izmaksas, peļņa, zemes cena,
+  papildu izmaksas, sortimentu %); sugas un sortimenti bez apjoma paslēpti (formulas paliek); apmales,
+  2 zīmes aiz komata, krāsas pēc apstiprinātā parauga. Dzīvas pārbaudes (Atbilst / Neatbilst) mainās līdz
+  ar labojumiem failā.
+- **Datu pārbaude** (`parbaudes.py`): obligātie lauki, sugu summa = cirtes "Kopā", ciršu summa = kopējais
+  apjoms, sortimentu % = 100 %, sortimentu m³ = sugas m³ (arī akta pašam aprēķinātie m³), platība ≤
+  īpašuma platība, formulas bez kļūdām, kopsavilkums = detalizētie aprēķini, cenas sortimentiem ar apjomu.
+  Nekas netiek aizstāts ar pieņēmumiem. Formulas pārbauda `formulas.py` — neliels Excel formulu
+  aprēķinātājs (bez LibreOffice serverī); tas arī ieraksta aprēķinātās vērtības failā priekšskatījumiem.
+- **Riski** (`apstakli.py`): 13 akta rādītāji; izceļ tos, kas var palielināt izmaksas vai ierobežot
+  darbību (pievešana > 500 m, slikti apstākļi, sezonāla izstrāde, krautuve jāsaskaņo, robežas jāatjauno,
+  sagatavošanas darbi, aizsargjoslas, ierobežojumi, komentāros: mitrs, rises, applūdis, trupe u.c.).
+  Izmaksas netiek mainītas — tiek norādīts, ko pārskatīt.
+- **Standarta cenas**: cilnē "Cenas un izmaksas" — "Saglabāt kā standartu" (datubāzē, iestatījums
+  `gala_vertejums_cenas`, ar vēsturi).
+
 ## Verifikācija pret pamācības piemēru
 
 (Tikai kailcirtes, kā pamācībā. Ar jaunajiem noteikumiem šim īpašumam klāt nāk 5.nog kopšanas cirte, 21 m³.)

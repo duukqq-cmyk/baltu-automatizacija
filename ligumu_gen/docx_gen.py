@@ -144,6 +144,9 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
         for p in _atrast(doc, f"{{{{galva_{i}}}}}"):
             _uzstadit(p, t) if t is not None else _dzest(p)
 
+    pec_tabulas = T.aizpildit((defin.get("teksti") or {}).get("pec_tabulas", ""), lauki, dsk)
+    for p in _atrast(doc, "{{pec_tabulas}}"):   # piezīme aiz cirsmu tabulas (tukša — rindkopu izņem)
+        _uzstadit(p, pec_tabulas) if pec_tabulas.strip() else _dzest(p)
     vienkarsi = {"{{puses_pardeveji}}": sag.puses_pardeveji, "{{puses_pircejs}}": sag.puses_pircejs,
                  "{{pielikuma_datums}}": T.datums_garais(None if dati.e_paraksts else dati.datums)}
     for mk, t in vienkarsi.items():

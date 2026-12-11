@@ -1,39 +1,33 @@
 """Sākuma lapa — moduļa izvēle.
 
-Visas sadaļas ir vienādās kartītēs vienotā režģī (3 kolonnas): ikona + virsraksts,
-apraksts, rezultāts un poga "Atvērt" kartītes apakšā (vienā līmenī visās kartītēs). Kartītes vienā rindā ir vienāda augstuma.
+Visas sadaļas ir vienādās kartītēs vienotā režģī (3 kolonnas): ikona + virsraksts, īss apraksts un
+poga "Atvērt" kartītes apakšā (vienā līmenī visās kartītēs). Kartītes vienā rindā ir vienāda augstuma.
 Jaunu sadaļu pievieno, ierakstot to sarakstā KARTITES.
 """
 import streamlit as st
 
 from views.ikonas import SADALAS, sadalas_ik
 
-# (sadaļas atslēga, virsraksts, apraksts, rezultāts)
-KARTITES: list[tuple[str, str, str, str]] = [
+# (sadaļas atslēga, virsraksts, apraksts — viens teikums: ko dara un ko dod)
+KARTITES: list[tuple[str, str, str]] = [
     ("mezs", "Meža inventarizācija",
-     "Inventarizācijas PDF vai cirsmas novērtējums (arī skenēts vai foto) — katram nogabalam nosaka "
-     "cirtes veidu, aprēķina apjomu pa sugām un sortimentiem un maksimālo cirsmas iegādes summu.",
-     "gala atskaite ekrānā, PDF un Excel; saglabājama pēc kadastra nr."),
+     "Cirsmas vērtība no inventarizācijas datiem vai cirsmas novērtējumiem (arī skenētiem) — cirtes "
+     "veidi, apjomi pa sugām un sortimentiem un maksimālā iegādes summa."),
+    ("gala", "Gala vērtējums",
+     "Apsekošanas akts → gala vērtējums Excel: vērtība uz celma, pirkuma cena, datu pārbaude un riski."),
     ("ligumi", "Līgumi",
-     "Sagatavo Cirsmas pirkuma līgumu no formas — ar vienu vai vairākiem pārdevējiem, punktu variantiem "
-     "un IIN aprēķinu. Kā arī datu izvilkšana no PDF līgumiem.",
-     "Word līgums ar aktu, iepirkuma akts un izziņa (Excel)."),
+     "Cirsmas pirkuma līgumi un priekšlīgumi ar aktiem un izziņām. Datu izvilkšana no esošiem līgumiem."),
     ("atskaites", "Atskaites",
-     "Savāc datus no iepirkumu agentu monday.com boardiem, apvieno tos leados "
-     "(1 kadastra nr. = 1 lead) un aprēķina piltuves metrikus.",
-     "metriki ekrānā un pa agentiem, Excel un teksta atskaite."),
-    ("karte", "Karte (beta)",
-     "Ortofoto, VMD nogabali un izlīdzinātie veģetācijas vainagi. Iezīmē cirsmas kartē vai importē "
-     "KML / GeoJSON / SHP; labo formulu, H, G un cirtes veidu zem kartes.",
-     "gala atskaite un provizoriskā akta Excel ar MZP."),
+     "Iepirkumu agentu leadi un pārdošanas piltuves rādītāji no monday.com."),
+    ("karte", "Karte",
+     "Ortofoto, VMD nogabali un vainagi. Cirsmu iezīmēšana, aprēķins pēc platības un provizoriskā akta "
+     "Excel."),
+    ("skice", "Cirsmas skice",
+     "Cirsmas skice PDF formātā ar koordinātu tabulu — no KML, SHP vai Kartes."),
     ("saglabatie", "Saglabātie darbi",
-     "Visi saglabātie darbi vienuviet — inventarizācijas, kartes aprēķini, novērtējumi un "
-     "līgumi. Meklē pēc kadastra nr., atver un turpini darbu.",
-     "atvērts darbs vai lejupielādēts PDF."),
+     "Saglabātie aprēķini un līgumi. Meklēšana pēc kadastra numura."),
     ("cenradis", "Cenrādis",
-     "Kopīgie iestatījumi visām sadaļām — sortimentu cenas un īpatsvari pa sugām, "
-     "izdevumi un ciršanas noteikumi, ar izmaiņu vēsturi.",
-     "vienotas cenas un noteikumi visos aprēķinos."),
+     "Sortimentu cenas, izdevumi un ciršanas noteikumi, ko izmanto visi aprēķini."),
 ]
 
 KOLONNAS = 3
@@ -49,27 +43,20 @@ div[class*="st-key-apaksa_"],
 div[class*="st-key-kartite_"] > div:has(> div[class*="st-key-apaksa_"]) {margin-top: auto;}
 div[class*="st-key-kartite_"] h4 {padding-top: 0;}
 div[class*="st-key-kartite_"] p {margin-bottom: 0.25rem;}
+div[class*="st-key-apaksa_"] {padding-top: 0.6rem;}
 </style>""", unsafe_allow_html=True)
 
 st.title(":material/home: Procesu automatizācijas platforma")
-st.caption("Izvēlies, kuru funkciju vēlies izmantot.")
 
 for sakums in range(0, len(KARTITES), KOLONNAS):
     kolonnas = st.columns(KOLONNAS, gap="medium")
-    for kol, (atsl, virsraksts, apraksts, rezultats) in zip(kolonnas, KARTITES[sakums:sakums + KOLONNAS]):
+    for kol, (atsl, virsraksts, apraksts) in zip(kolonnas, KARTITES[sakums:sakums + KOLONNAS]):
         with kol:
             with st.container(border=True, key=f"kartite_{atsl}"):
                 st.markdown(f"#### {sadalas_ik(atsl)}&nbsp; {virsraksts}", unsafe_allow_html=True)
                 st.markdown(apraksts)
-                # rezultāts + poga vienmēr kartītes apakšā (vienā līmenī visās kartītēs rindā)
+                # poga vienmēr kartītes apakšā (vienā līmenī visās kartītēs rindā)
                 with st.container(key=f"apaksa_{atsl}"):
-                    st.markdown(f"**Rezultāts:** {rezultats}")
                     if st.button("Atvērt", icon=":material/arrow_forward:", key=f"uz_{atsl}",
                                  type="primary", use_container_width=True):
                         st.switch_page(SADALAS[atsl][2])
-
-st.divider()
-st.caption(
-    "Prototips izstrādāts SIA Baltu Investments atlases uzdevumam · "
-    "aprēķini ir deterministiski un auditējami · paraugu dati mapē `dati/`"
-)

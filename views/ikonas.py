@@ -11,11 +11,13 @@ from __future__ import annotations
 SADALAS: dict[str, tuple[str, str, str]] = {
     "sakums":     ("home",        "#475569", "views/sakums.py"),
     "mezs":       ("forest",      "#16A34A", "views/mezs.py"),
+    "gala":       ("price_check", "#14b8a6", "views/gala_vertejums.py"),
     "saglabatie": ("folder_open", "#D97706", "views/saglabatie.py"),
     "cenradis":   ("euro",        "#0D9488", "views/cenradis.py"),
     "ligumi":     ("description", "#7C3AED", "views/ligumi.py"),
     "atskaites":  ("bar_chart",   "#DB2777", "views/atskaites.py"),
     "karte":      ("map",         "#2563EB", "views/karte.py"),
+    "skice":      ("draw",        "#ff4b4b", "views/skice.py"),   # cirsmas (kailcirtes) krāsa kā Kartē
 }
 
 

@@ -258,3 +258,12 @@ def test_definiciju_tabula_saglaba_maksajuma_tipu():
     defin = definicija(None, "cirsmas_prieksligums")
     atj = no_tabulas(defin, uz_tabulu(defin))
     assert atj["sadalas"] == defin["sadalas"]
+
+
+def test_prieksliguma_piezime_aiz_tabulas():
+    defin = definicija(None, "cirsmas_prieksligums")
+    t = _docx_teksts(generet_paketi(defin, _prieks(), REKV)["Cirsmas_prieksligums_Mežpurvi.docx"])
+    assert "Piezīme: Pēc iestigošanas Cirsmas platība var mainīties 10 % robežās" in t
+    defin["teksti"]["pec_tabulas"] = ""
+    t = _docx_teksts(generet_paketi(defin, _prieks(), REKV)["Cirsmas_prieksligums_Mežpurvi.docx"])
+    assert "Piezīme" not in t and "{{" not in t

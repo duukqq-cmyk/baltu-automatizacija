@@ -40,6 +40,11 @@ VEGETACIJA = Slanis("Veģetācijas augstums (izlīdzināts)", RASTRS, "SmoothCan
 PARKLAJUMI: dict[str, Slanis] = {s.nosaukums: s for s in (VMD_NOGABALI, VEGETACIJA)}
 NOKLUSETIE_PARKLAJUMI = [VMD_NOGABALI.nosaukums]
 
+# Kartē netiek rādīti — tikai cirsmas skices fonam (skice/fons.py)
+TOPOKARTE = Slanis("Topogrāfiskā karte 1:10 000", RASTRS, "Topo10DTM",
+                   "LĢIA topokarte ar reljefa ēnojumu", formats="image/jpeg", caurspidigs=False)
+KADASTRS = Slanis("Kadastra karte", VEKTORS, "Kadastra_karte", "Zemes vienību robežas un kadastra apzīmējumi")
+
 
 def wms_getmap(slanis: Slanis, bbox: tuple[float, float, float, float], platums: int, augstums: int,
                srs: str = "EPSG:3059", timeout: float = 20) -> bytes:
