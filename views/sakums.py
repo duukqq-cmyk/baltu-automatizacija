@@ -11,8 +11,8 @@ from views.ikonas import SADALAS, sadalas_ik
 # (sadaļas atslēga, virsraksts, apraksts — viens teikums: ko dara un ko dod)
 KARTITES: list[tuple[str, str, str]] = [
     ("mezs", "Meža inventarizācija",
-     "Cirsmas vērtība no inventarizācijas datiem — cirtes veidi, apjomi pa sortimentiem un maksimālā "
-     "iegādes summa."),
+     "Cirsmas vērtība no inventarizācijas datiem vai cirsmas novērtējumiem (arī skenētiem) — cirtes "
+     "veidi, apjomi pa sugām un sortimentiem un maksimālā iegādes summa."),
     ("gala", "Gala vērtējums",
      "Apsekošanas akts → gala vērtējums Excel: vērtība uz celma, pirkuma cena, datu pārbaude un riski."),
     ("ligumi", "Līgumi",
@@ -20,7 +20,8 @@ KARTITES: list[tuple[str, str, str]] = [
     ("atskaites", "Atskaites",
      "Iepirkumu agentu leadi un pārdošanas piltuves rādītāji no monday.com."),
     ("karte", "Karte",
-     "Ortofoto, LiDAR, VMD nogabali un kadastrs. Cirsmu iezīmēšana, mērīšana un aprēķins pēc platības."),
+     "Ortofoto, VMD nogabali un vainagi. Cirsmu iezīmēšana, aprēķins pēc platības un provizoriskā akta "
+     "Excel."),
     ("skice", "Cirsmas skice",
      "Cirsmas skice PDF formātā ar koordinātu tabulu — no KML, SHP vai Kartes."),
     ("saglabatie", "Saglabātie darbi",

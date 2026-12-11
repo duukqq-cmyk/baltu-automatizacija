@@ -12,14 +12,14 @@ import urllib.request
 
 from PIL import Image, ImageOps
 
-from karte.slani import PAMATKARTES, PARKLAJUMI
+from karte.slani import KADASTRS, ORTOFOTO, TOPOKARTE, VMD_NOGABALI
 
 from . import koordinatas as K
 
 DPI = 200
 # izvēlne -> slānis (no Kartes slāņiem)
-PAMATI = {"Ortofoto": PAMATKARTES["Ortofoto (jaunākais)"], "Topogrāfiskā karte": PAMATKARTES["Topogrāfiskā karte 1:10 000"]}
-VIRSU = {"Kadastra robežas": PARKLAJUMI["Kadastra karte"], "VMD nogabali": PARKLAJUMI["Mežaudžu plāns (VMD nogabali)"]}
+PAMATI = {"Ortofoto": ORTOFOTO, "Topogrāfiskā karte": TOPOKARTE}
+VIRSU = {"Kadastra robežas": KADASTRS, "VMD nogabali": VMD_NOGABALI}
 
 
 def getmap_url(slanis, bbox92: tuple[float, float, float, float], w: int, h: int, caurspidigs: bool) -> str:

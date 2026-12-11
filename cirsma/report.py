@@ -1,7 +1,7 @@
 """Gala atskaites ģenerēšana (teksts + Excel)."""
 from __future__ import annotations
 
-from .cirtes import CIRTES_NOSAUKUMI, IZLASES, KAILCIRTE as K_KAILCIRTE, KOPSANA
+from .cirtes import CIRSANAS_VEIDI, CIRTES_NOSAUKUMI, KAILCIRTE as K_KAILCIRTE, KAILCIRTES_VEIDI
 from .formula import SUGU_NOSAUKUMI
 from .parser import Inventarizacija
 from .rules import Vertejums
@@ -19,7 +19,11 @@ def _rezerves_proc(fin: FinansuRezultats) -> float:
 
 
 def nog_nosaukums(inv: Inventarizacija, n) -> str:
-    """Nogabala nosaukums atskaitē; kvartālu rāda tikai, ja īpašumā to ir vairāki."""
+    """Nogabala nosaukums atskaitē; kvartālu rāda tikai, ja īpašumā to ir vairāki.
+
+    Kartes cirsmām (n.nosaukums) — lietotāja redzētais numurs bez ".nog"."""
+    if getattr(n, "nosaukums", None):
+        return n.nosaukums
     return f"{n.apzimejums}.nog" if inv.vairaki_kvartali else f"{n.nr}.nog"
 
 
@@ -94,7 +98,7 @@ def cirsmas_rindas(inv: Inventarizacija, vertejumi: list[Vertejums], fin: Finans
         n = v.nogabals
         a = atrast_apjomu(fin, n)
         apjoms = a.kopejais_m3 if a else 0.0
-        dalas = v.kailcirtes_ha if v.cirtes_veids == K_KAILCIRTE and v.kailcirtes_ha else [v.cirsmas_platiba]
+        dalas = v.kailcirtes_ha if v.cirtes_veids in KAILCIRTES_VEIDI and v.kailcirtes_ha else [v.cirsmas_platiba]
         kopa = sum(dalas) or 1
         for i, ha in enumerate(dalas, start=1):
             rindas.append({
@@ -124,7 +128,7 @@ def teksta_atskaite(inv: Inventarizacija, vertejumi: list[Vertejums], fin: Finan
     pa_veidiem = [
         f"{CIRTES_NOSAUKUMI[veids]}{'s' if veids == K_KAILCIRTE else ''}: "
         + ";".join(nog_nosaukums(inv, v.nogabals) for v in cirt if v.cirtes_veids == veids)
-        for veids in (K_KAILCIRTE, KOPSANA, IZLASES) if any(v.cirtes_veids == veids for v in cirt)
+        for veids in CIRSANAS_VEIDI if any(v.cirtes_veids == veids for v in cirt)
     ]
 
     rindas = [
@@ -235,7 +239,7 @@ def excel_atskaite(cels: str, inv: Inventarizacija, vertejumi: list[Vertejums], 
         ("Datu avots", inv.avots),
         *[(CIRTES_NOSAUKUMI[veids], ";".join(nog_nosaukums(inv, v.nogabals)
                                               for v in cirt if v.cirtes_veids == veids))
-          for veids in (K_KAILCIRTE, KOPSANA, IZLASES)],
+          for veids in CIRSANAS_VEIDI if any(v.cirtes_veids == veids for v in cirt)],
         ("Nogabali ar riska karogiem (⚠)",
          sum(1 for v in cirt if any(b.startswith("⚠") for b in v.bridinajumi))),
         ("Cērtamais apjoms, m3", fin.kopejais_m3),

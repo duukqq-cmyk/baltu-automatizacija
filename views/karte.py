@@ -1,8 +1,12 @@
-"""Modulis: ĢIS karte — cirsmu atzīmēšana, mērījumi un pārrēķins (beta)."""
+"""Modulis: ĢIS karte — cirsmu iezīmēšana, labošana, gala aprēķins un provizoriskais akts (Excel).
+
+Plūsma: atrod zemes vienību pēc kadastra -> iezīmē cirsmas (klikšķis uz nogabala iezīmēšanas
+režīmā, zīmēšanas rīks, imports KML/GeoJSON/SHP) -> zem kartes tikai iezīmētās cirsmas ar
+rediģējamiem datiem -> gala atskaite -> Saglabāt (datubāze + Excel akts uz tīkla mapi).
+"""
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import re
@@ -17,25 +21,33 @@ from branca.element import MacroElement, Template
 from folium import plugins
 from streamlit_folium import st_folium
 
-from cirsma.formula import SUGU_NOSAUKUMI, valdosa_suga
-from cirsma.labojumi import novertet_ar_labojumiem
+from cirsma.akts import AktaDati, faila_nosaukums, provizoriskais_akts
+from cirsma.cirtes import KOPSANA
+from cirsma.formula import SUGU_NOSAUKUMI
+from cirsma.labojumi import formulas_kluda
+from cirsma.novertejums import fmt
 from cirsma.parser import parse_inventory_pdf
-from cirsma.report import excel_atskaite
+from cirsma.pdf_atskaite import priekvertejuma_pdf
 from cirsma.rules import novertet_nogabalu
-from karte.geometrija import (
-    STATUSI, apvienot_ar_zimejumiem, ir_laukums, jauns_objekts, kopplatiba_ha, lks_uz_wgs, mervienibas,
-    nolasit_failu, objekta_krasa, parklasanas, robezas, uz_geojson, uz_kml,
+from karte.cirsmas import (
+    CIRTES_STATUSI, LABOJAMIE, MEZA_TIPI, VEIDS_STATUSS, aprekinat_kartes, ir_cirtes_laukums, kartes_rindas,
+    meza_tipa_nosaukums, rindu_numuri,
 )
-from karte.kadastrs import ATRIBUCIJA as VZD_ATRIBUCIJA, KadastrsKluda, apzimejumi, atrast
+from karte.geometrija import (
+    LAUKUMA_STATUSI, STATUSI, apvienot_ar_zimejumiem, grupet_shp_failus, ir_laukums, jauns_objekts,
+    lks_uz_wgs, mervienibas, nolasit_failu, nolasit_shp, normalizet_statusu, parklasanas,
+    robezas, uz_geojson, uz_kml,
+)
+from karte.kadastrs import KadastrsKluda, apzimejumi, atrast
+from karte.mzp import mzp_png_kesots
 from karte.mvr import MvrKluda, lejupieladet_teritoriju, nogabali_no_faila
 from karte.mvr import robezas as mvr_robezas, uz_inventarizaciju
 from karte.parrekins import (
-    CIRSMAS_STATUSS, automatiskas_cirsmas, blakus_kailcirsu_bridinajumi, labojumi_no_kartes,
-    nogabalu_saraksts, objekta_sadalijums, sadalit_objektu, salidzinat, uzmeritas_visas,
+    CIRSMAS_STATUSS, automatiskas_cirsmas, blakus_kailcirsu_bridinajumi, sadalit_objektu, uzmeritas_visas,
 )
+from karte.slani import ATRIBUCIJA, ORTOFOTO, VEGETACIJA, VMD_NOGABALI
 from views.ikonas import svg as _svg
-from views.kopigi import aktivais_cenradis, cenradis_statuss_sanjosla, saglabasanas_bloks
-from karte.slani import ATRIBUCIJA, NOKLUSETIE_PARKLAJUMI, PAMATKARTES, PARKLAJUMI
+from views.kopigi import aktivais_cenradis, glabatuve, lietotajs
 
 # VZD proxy no Streamlit Secrets (drošībai arī tad, ja Secrets netiek padoti kā vides mainīgie)
 try:
@@ -58,15 +70,22 @@ ss.setdefault("karte_importeti", set())
 ss.setdefault("karte_zv", [])            # atrastās zemes vienības (VZD)
 ss.setdefault("karte_zv_zina", None)
 ss.setdefault("karte_fokuss", None)
-ss.setdefault("karte_parklajumi", list(NOKLUSETIE_PARKLAJUMI))
+ss.setdefault("karte_vmd", True)          # VMD mežaudžu plāns (WMS)
+ss.setdefault("karte_veg", False)         # veģetācijas augstums (izlīdzināts)
 ss.setdefault("karte_auto_zv", [])        # zemes vienības, kurām jāiezīmē cērtamie nogabali
 ss.setdefault("karte_auto", True)
+ss.setdefault("karte_rindu_lab", {})      # iezīmēto cirsmu labojumi: "<objekts>|<nogabals>" -> {lauks: vērtība}
+ss.setdefault("karte_akts", {})           # akta lauki (nosaukums, novads, pagasts, ...)
+ss.setdefault("karte_tabula_v", 0)
 cenradis = aktivais_cenradis()
 nt = cenradis.noteikumi
-aprekina_param = dict(matricas=cenradis.matricas, izdevumi_pa_veidiem=cenradis.izdevumi,
-                      pelnas_rezerve=cenradis.pelnas_rezerve)
+aprekina_param = cenradis.aprekina_parametri()
 if ss.pop("karte_ieslegt_nogabalus", False):
-    ss.karte_parklajumi = list(dict.fromkeys(list(ss.karte_parklajumi) + ["Mežaudžu plāns (VMD nogabali)"]))
+    ss.karte_vmd = True
+# Saglabātie darbi ar noņemtiem statusiem (piem., "Krautuve / ceļš") -> pašreizējie statusi
+for _o in ss.karte_objekti:
+    if _o.get("statuss") not in STATUSI:
+        _o["statuss"] = normalizet_statusu(_o.get("statuss"), ir_laukums(_o))
 
 
 # Karte tiek pārzīmēta (HTML mainās) tikai pilnā lapas pārlādē. Pārvietojot karti, fragments
@@ -204,16 +223,13 @@ for z in ss.karte_zv:
 # --- Sānjosla: slāņi --------------------------------------------------------
 st.sidebar.divider()
 st.sidebar.header("Kartes slāņi")
-pamatkarte = st.sidebar.radio("Pamatkarte", list(PAMATKARTES), key="karte_pamats",
-                              help="\n\n".join(f"**{k}** — {s.apraksts}" for k, s in PAMATKARTES.items()))
-parklajumi = st.sidebar.multiselect(
-    "Pārklājumi", list(PARKLAJUMI), key="karte_parklajumi",
-    help="\n\n".join(f"**{k}** — {s.apraksts}" for k, s in PARKLAJUMI.items()))
-caurspidigums = st.sidebar.slider("Pārklājumu necaurspīdīgums", 0.1, 1.0, 0.6, 0.05,
-                                  key="karte_opacity")
-uzraksti = st.sidebar.toggle("Objektu nosaukumi un platības kartē", value=True, key="karte_uzraksti")
-if any(s.startswith("Veģetācijas") for s in parklajumi):
-    st.sidebar.caption(":material/forest: " + PARKLAJUMI["Veģetācijas augstums"].apraksts)
+st.sidebar.toggle(VMD_NOGABALI.nosaukums, key="karte_vmd", help=VMD_NOGABALI.apraksts)
+st.sidebar.toggle(VEGETACIJA.nosaukums, key="karte_veg", help=VEGETACIJA.apraksts)
+caurspidigums = st.sidebar.slider("Slāņu necaurspīdīgums", 0.1, 1.0, 0.6, 0.05, key="karte_opacity",
+                                  disabled=not (ss.karte_vmd or ss.karte_veg))
+uzraksti = st.sidebar.toggle("Laukumu nosaukumi un platības", value=True, key="karte_uzraksti")
+parklajumi = [s_ for s_, ieslegts in ((VMD_NOGABALI, ss.karte_vmd), (VEGETACIJA, ss.karte_veg)) if ieslegts]
+st.sidebar.caption("Pamatkarte — ortofoto (LĢIA, jaunākais cikls).")
 
 st.sidebar.divider()
 st.sidebar.subheader("Iet uz vietu")
@@ -237,37 +253,13 @@ if st.sidebar.button("Rādīt kartē", use_container_width=True, disabled=not vi
         st.sidebar.error("Ievadi divas koordinātas.")
 
 # --- Virsraksts ---------------------------------------------------------------
-st.title(":material/map: Karte · cirsmu atzīmēšana un mērījumi")
+st.title(":material/map: Karte · cirsmu priekšvērtējums")
 st.caption(
-    "Zīmē cirsmas uz ortofoto, mēri platības un attālumus, importē KML/GeoJSON un piesaisti "
-    "laukumus nogabaliem — cirsmas apjoms un vērtība pārrēķinās pēc uzmērītajām platībām. "
-    "Lai saglabātu darbu, atver aprēķinu kalkulatorā un spied **Saglabāt priekšvērtējumu** "
-    "(vai eksportē KML)."
+    "Atrodi zemes vienību pēc kadastra (sānjosla), iezīmē cirsmas kartē — zem kartes redzami tikai "
+    "iezīmētie nogabali ar labojamiem datiem, gala aprēķins un Excel akts."
 )
 
 # --- Imports ------------------------------------------------------------------
-with st.expander(":material/upload: Importēt KML / GeoJSON", expanded=not ss.karte_objekti):
-    faili = st.file_uploader("KML vai GeoJSON faili (piem., no Google Earth, LVM GEO vai cita kartes rīka)",
-                             type=["kml", "geojson", "json"], accept_multiple_files=True,
-                             key=f"karte_imports_{ss.karte_versija}")
-    for f in faili or []:
-        h = hashlib.sha1(f.getvalue()).hexdigest()
-        if h in ss.karte_importeti:
-            continue
-        try:
-            jauni = nolasit_failu(f.getvalue(), f.name)
-        except Exception as e:  # noqa: BLE001
-            st.error(f"{f.name}: neizdevās nolasīt ({e})")
-            continue
-        ss.karte_importeti.add(h)
-        ss.karte_objekti = ss.karte_objekti + jauni
-        st.toast(f"{f.name}: importēti {len(jauni)} objekti")
-        _mainits(pietuvinat=True)
-        st.rerun()
-
-objekti: list[dict] = ss.karte_objekti
-
-# --- Nogabalu dati: MVR (pēc kadastra) un/vai inventarizācijas PDF ---------------
 
 
 @st.cache_data(show_spinner="Nolasa PDF…")
@@ -277,6 +269,88 @@ def _nolasit_pdf(pdf_baiti: bytes):
         with open(cels, "wb") as f:
             f.write(pdf_baiti)
     return parse_inventory_pdf(cels)
+
+
+def _importet(faili) -> None:
+    """KML / GeoJSON / SHP (zip vai .shp+.dbf+.shx+.prj kopā) -> kartes objekti."""
+    jauni_faili = []
+    for f in faili or []:
+        h = hashlib.sha1(f.getvalue()).hexdigest()
+        if h not in ss.karte_importeti:
+            jauni_faili.append((f.name, f.getvalue(), h))
+    if not jauni_faili:
+        return
+    shp_grupas, citi = grupet_shp_failus([(n, b) for n, b, _ in jauni_faili])
+    pievienoti, kludas = [], []
+    for nos, b in citi:
+        try:
+            pievienoti += nolasit_failu(b, nos)
+        except Exception as e:  # noqa: BLE001
+            kludas.append(f"{nos}: {e}")
+    for stem, dalas in shp_grupas.items():
+        try:
+            pievienoti += nolasit_shp(dalas, stem)
+        except Exception as e:  # noqa: BLE001
+            kludas.append(f"{stem}.shp: {e}")
+    ss.karte_importeti |= {h for _, _, h in jauni_faili}
+    ss.karte_imports_zina = kludas
+    if pievienoti:
+        ss.karte_objekti = ss.karte_objekti + pievienoti
+        st.toast(f"Importēti {len(pievienoti)} objekti", icon=":material/upload:")
+        _mainits(pietuvinat=True)
+    st.rerun()
+
+
+with st.expander(":material/upload: Importēt figūras (KML, GeoJSON, SHP) vai inventarizācijas PDF",
+                 expanded=not ss.karte_objekti and not ss.karte_zv):
+    i1, i2 = st.columns(2)
+    _importet(i1.file_uploader(
+        "Figūras", type=["kml", "geojson", "json", "zip", "shp", "shx", "dbf", "prj", "cpg"],
+        accept_multiple_files=True, key=f"karte_imports_{ss.karte_versija}",
+        help="KML (Google Earth, LVM GEO), GeoJSON vai Shapefile: ZIP arhīvs vai .shp, .dbf, .shx "
+             "un .prj faili kopā. Koordinātas — LKS-92 vai WGS84 (pēc .prj)."))
+    for k in ss.get("karte_imports_zina") or []:
+        i1.error(k)
+    jauns_pdf = i2.file_uploader("Inventarizācijas PDF (VMD vai gabali.lv)", type="pdf", key="karte_pdf",
+                                 help="Precīzāki nogabalu dati nekā Meža valsts reģistrā. Robežas paliek "
+                                      "no reģistra; aprēķinā — PDF dati.")
+    if jauns_pdf and (not ss.get("inv_pdf") or ss.inv_pdf["baiti"] != jauns_pdf.getvalue()):
+        ss.inv_pdf = {"baiti": jauns_pdf.getvalue(), "nosaukums": jauns_pdf.name}
+        pdf_inv = _nolasit_pdf(ss.inv_pdf["baiti"])
+        if pdf_inv.zemes_vieniba and pdf_inv.zemes_vieniba not in [z["kadastrs"] for z in ss.karte_zv]:
+            _meklet_kadastru([pdf_inv.zemes_vieniba])
+        st.rerun()
+    if ss.get("inv_pdf"):
+        p1, p2 = i2.columns([4, 1], vertical_alignment="center")
+        p1.caption(f":material/description: **{ss.inv_pdf['nosaukums']}**")
+        if p2.button("Noņemt", key="karte_pdf_nonemt", use_container_width=True):
+            ss.pop("inv_pdf", None)
+            st.rerun()
+
+# KML krāsas -> statuss (tikai importētajiem objektiem ar krāsu; pēc piešķiršanas bloks pazūd)
+_krasas: dict[str, int] = {}
+for _o in ss.karte_objekti:
+    if _o.get("krasa"):
+        _krasas[_o["krasa"]] = _krasas.get(_o["krasa"], 0) + 1
+if _krasas:
+    with st.container(border=True):
+        st.markdown(f":material/palette: **Importēto krāsu nozīme** — piešķir statusu visiem viena "
+                    f"krāsā importētajiem laukumiem ({len(_krasas)} krāsas)")
+        for kr, sk in _krasas.items():
+            a_, b_, c_ = st.columns([0.4, 3, 1], vertical_alignment="bottom")
+            a_.markdown(f"<div style='background:{kr};height:34px;border-radius:4px'></div>",
+                        unsafe_allow_html=True)
+            izv_ = b_.selectbox(f"{sk} obj.", LAUKUMA_STATUSI, key=f"krasa_{kr}")
+            if c_.button("Piemērot", key=f"krasa_btn_{kr}", use_container_width=True):
+                for _o in ss.karte_objekti:
+                    if _o.get("krasa") == kr:
+                        _o["statuss"], _o["krasa"] = izv_, None
+                _mainits()
+                st.rerun()
+
+objekti: list[dict] = ss.karte_objekti
+
+# --- Nogabalu dati: MVR (pēc kadastra) un/vai inventarizācijas PDF ---------------
 
 
 inv_pdf, pdf_kluda = None, None
@@ -320,18 +394,17 @@ if aktiva_zv in ss.karte_auto_zv and inv is not None and nog_robezas:
         st.toast(ss.karte_zv_zina[1], icon=":material/forest:")
         _mainits()
 
-ss.setdefault("karte_tikai", True)
-ss.setdefault("karte_visi", True)     # iezīmētais laukums vienmēr nonāk aprēķinā (ar ⚠, ja neatbilst)
-uzmerits = uzmeritas_visas(objekti, nog_robezas) if inv else {}
-cirsmas_vertejumi = {}
-kartes_fin = None
-if inv:
-    _lab = labojumi_no_kartes(inv, objekti, None, tikai_atzimetie=ss.karte_tikai and bool(uzmerits),
-                              nogabalu_robezas=nog_robezas, ieklaut_neatbilstosos=ss.karte_visi)
-    cirsmas_vertejumi = {v.nogabals.apzimejums: v for v in novertet_ar_labojumiem(inv.nogabali, _lab, nt)}
-    if uzmerits:
-        from cirsma.sortiment import aprekinat as _aprekinat
-        kartes_fin = _aprekinat(list(cirsmas_vertejumi.values()), **aprekina_param)
+# --- Iezīmētās cirsmas: rindas (laukums × nogabals) un aprēķins ------------------
+cirsmu_rindas = kartes_rindas(objekti, inv, nog_robezas)
+aprekins = (aprekinat_kartes(cirsmu_rindas, ss.karte_rindu_lab, inv, nt, **aprekina_param)
+            if cirsmu_rindas else None)
+uzmerits: dict[str, float] = {}
+apjoms_pec_apz: dict[str, float] = {}
+if aprekins:
+    for r, n in zip(cirsmu_rindas, aprekins.nogabali):
+        if r.apz:
+            uzmerits[r.apz] = round(uzmerits.get(r.apz, 0) + n.platiba_ha, 2)
+            apjoms_pec_apz[r.apz] = apjoms_pec_apz.get(r.apz, 0) + aprekins.apjomi.get(r.atslega, 0)
 sakotnejie = {n.apzimejums: novertet_nogabalu(n, nt=nt) for n in inv.nogabali} if inv else {}
 blakus_bridinajumi = blakus_kailcirsu_bridinajumi(objekti, inv, nog_robezas, nt)
 
@@ -348,8 +421,9 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
     var fg = {{ this.fg_el.get_name() }};
     var karte = {{ this._parent.get_name() }};
     var STATUSI = {{ this.statusi }};
-    var LAUKUMA_STATUSI = ["Kailcirte", "Kopšanas cirte", "Izlases cirte"];
-    var BK = window.BK = {karte: karte, fg: fg, izvelets: null, aiznemts: false};
+    var LAUKUMA_STATUSI = {{ this.laukuma_statusi }};
+    var BK = window.BK = {karte: karte, fg: fg, izvelets: null, aiznemts: false, iezimesana: false};
+    try { BK.iezimesana = window.sessionStorage.getItem("bk_iezimesana") === "1"; } catch (err) {}
 
     // ---- Paziņošana Python pusei (streamlit-folium nolasa visus fg objektus) ----------
     var taimeris = null;
@@ -374,6 +448,7 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
             x.options.editing = L.extend({}, BK.izvelets === x ? izvelesStils(x) : bazesStils(x));
             x.options.original = L.extend({}, x.options.editing); } });
         if (BK.atjaunotRikus) BK.atjaunotRikus();
+        redigesana();
     };
 
     // ---- Uzraksts (atjaunojas uzreiz pēc virsotnes pārvilkšanas) ---------------------
@@ -392,7 +467,7 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
             for (var j = 0; j < g.length; j++) p += karte.distance(g[j], g[(j + 1) % g.length]);
         });
         var nos = (l.feature && l.feature.properties.nosaukums) || "Laukums";
-        l.setTooltipContent(nos + " · " + ha.toFixed(2) + " ha · " + garumsTeksts(p));
+        l.setTooltipContent(nos + " · " + ha.toFixed(2) + " ha");
     }
 
     // ---- Objekti ---------------------------------------------------------------------
@@ -444,8 +519,9 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
     };
     karte.on("draw:created", function(e) { setTimeout(function() { BK.pievienot(e.layer); }, 0); });
 
-    // ---- Virsotņu vilkšana bez rīka (no 15. tuvinājuma) -------------------------------
-    var REDIGET_NO = 16;
+    // ---- Virsotņu vilkšana: tikai izvēlētajai figūrai (no 13. tuvinājuma) -----------------
+    // Pārējās figūras paliek tīras — bez virsotnēm un malu garumiem.
+    var REDIGET_NO = 13;
     function redigesana() {
         var var_ = karte.getZoom() >= REDIGET_NO && !BK.aiznemts;
         fg.eachLayer(function(l) {
@@ -455,7 +531,7 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
                 l.options.editing = L.extend({}, st);
                 l.options.original = L.extend({}, st);
             }
-            try { if (var_) { l.editing.enable(); } else { l.editing.disable(); } }
+            try { if (var_ && BK.izvelets === l) { l.editing.enable(); } else { l.editing.disable(); } }
             catch (err) { if (window.console) console.warn("rediģēšana", err); }
         });
         zimetGarumus();
@@ -468,20 +544,27 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
     karte.on("click", function() { if (!BK.aiznemts) BK.izveleties(null); BK.aizvertIzvelni(); });
     setTimeout(redigesana, 300);
 
-    // Pastāvīgie uzraksti jāpārvieto, kad kartes izmērs mainās (iframe ielāde)
-    function atjaunot() { fg.eachLayer(function(l) {
-        if (l.getTooltip && l.getTooltip() && {{ this.pastavigi }}) { l.closeTooltip(); l.openTooltip(); } }); }
+    // Pastāvīgie uzraksti — tikai pietuvinot (≥ 15), lai attālinātā kartē nav pārblīvēts;
+    // jāpārvieto arī, kad kartes izmērs mainās (iframe ielāde)
+    function atjaunot() {
+        var redzami = {{ this.pastavigi }} && karte.getZoom() >= 15;
+        fg.eachLayer(function(l) {
+            if (!(l.getTooltip && l.getTooltip())) return;
+            l.closeTooltip();
+            if (redzami) l.openTooltip();
+        });
+    }
     karte.on("resize zoomend", atjaunot);
     setTimeout(atjaunot, 400);
 
-    // ---- Malu garumi (kā LVM GEO) ----------------------------------------------------
+    // ---- Malu garumi izvēlētajai figūrai (kā LVM GEO) --------------------------------
     var garumi = L.layerGroup().addTo(karte);
     function zimetGarumus() {
         garumi.clearLayers();
         if (karte.getZoom() < 14) return;
         var rediget = karte.getZoom() >= REDIGET_NO && !BK.aiznemts;
         fg.eachLayer(function(l) {
-            if (!(l instanceof L.Polyline)) return;
+            if (!(l instanceof L.Polyline) || l !== BK.izvelets) return;
             var slegts = l instanceof L.Polygon;
             gredzeni(l.getLatLngs()).forEach(function(r) {
                 var n = r.length;
@@ -555,8 +638,8 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
             var p = l.feature ? l.feature.properties : {};
             L.DomUtil.create("div", "bk-virsraksts", izv).innerHTML = p.nosaukums || "Objekts";
             if (l instanceof L.Polygon) {
-                L.DomUtil.create("div", "bk-grupa", izv).innerHTML = "Statuss";
-                Object.keys(STATUSI).forEach(function(s) {
+                L.DomUtil.create("div", "bk-grupa", izv).innerHTML = "Cirtes veids / statuss";
+                LAUKUMA_STATUSI.forEach(function(s) {
                     punkts("<i style='background:" + STATUSI[s] + "'></i>" + s + (p.statuss === s ? " ✓" : ""),
                            function() { BK.statuss(l, s); }, p.statuss === s ? "bk-aktivs" : "");
                 });
@@ -595,8 +678,27 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
                 });
                 return a;
             }
+            // Iezīmēšanas režīms: klikšķis uz nogabala iezīmē visu nogabalu (citādi — parāda VMD datus)
+            var rezims = L.DomUtil.create("a", "bk-rezims", c);
+            rezims.href = "#";
+            rezims.innerHTML = "[[SVG:add_box:#16A34A]]";
+            function atjaunotRezimu() {
+                rezims.classList.toggle("bk-aktivs-rikss", BK.iezimesana);
+                rezims.title = BK.iezimesana
+                    ? "Iezīmēšana IESLĒGTA: klikšķis uz nogabala iezīmē visu nogabalu. Klikšķini, lai izslēgtu."
+                    : "Iezīmēt nogabalus ar klikšķi (izslēgts: klikšķis uz nogabala parāda VMD datus)";
+                karte.getContainer().classList.toggle("bk-iezimesana", BK.iezimesana);
+            }
+            L.DomEvent.on(rezims, "click", function(ev) {
+                L.DomEvent.stop(ev);
+                BK.iezimesana = !BK.iezimesana;
+                try { window.sessionStorage.setItem("bk_iezimesana", BK.iezimesana ? "1" : "0"); } catch (err) {}
+                atjaunotRezimu();
+                karte.closePopup();
+            });
+            atjaunotRezimu();
             this.pogas = [
-                poga("[[SVG:sell:#D97706]]", "Mainīt statusu (cirtes veidu)", function(l, a) {
+                poga("[[SVG:sell:#D97706]]", "Mainīt cirtes veidu (statusu)", function(l, a) {
                     var r = a.getBoundingClientRect(), k = karte.getContainer().getBoundingClientRect();
                     BK.izvelne(L.point(r.right - k.left + 6, r.top - k.top), l);
                 }),
@@ -612,6 +714,22 @@ _OBJEKTI_JS = Template(_ar_ikonam("""
         }
     });
     new Riki().addTo(karte);
+
+    // ---- Leģenda ---------------------------------------------------------------------
+    var Legenda = L.Control.extend({
+        options: {position: "bottomright"},
+        onAdd: function() {
+            var c = L.DomUtil.create("div", "bk-legenda");
+            L.DomEvent.disableClickPropagation(c);
+            var r = [["Kailcirte", STATUSI["Kailcirte"]], ["Kopšanas / izlases", STATUSI["Kopšanas cirte"]],
+                     ["Apaugums", STATUSI["Apaugums"]]];
+            c.innerHTML = r.map(function(x) { return "<div><i style='background:" + x[1] + "'></i>" + x[0] + "</div>"; }).join("")
+                + "<div><i class='bk-svitra' style='border-color:#4ade80'></i>atbilst kailcirtei</div>"
+                + "<div><i class='bk-svitra' style='border-color:#93c5fd'></i>atbilst kopšanai</div>";
+            return c;
+        }
+    });
+    new Legenda().addTo(karte);
     var padomsEl = L.DomUtil.create("div", "bk-padoms", karte.getContainer());
     padomsEl.style.display = "none";
     BK.padoms = function(a) {
@@ -631,13 +749,23 @@ _NOGABALI_JS = Template(_ar_ikonam("""
 (function() {
     var karte = {{ this._parent.get_name() }};
     function bk() { return window.BK || {}; }
-    // Klikšķis uz nogabala -> rediģējama robežfigūra (tāda pati kā "Iezīmēt kā cirsmu")
+    // Iezīmēt visu nogabalu kā rediģējamu figūru (cirtes veids — pēc sistēmas lēmuma)
     function izveidot(f) {
         var B = bk();
         if (!B.fg || B.aiznemts) return;
         var p = f.properties;
         B.pievienot(L.geoJSON(f.geometry).getLayers()[0],
                     {nosaukums: p.nosaukums_kartei, statuss: p.statuss_kartei});
+    }
+    // VMD dati + poga "Iezīmēt nogabalu"
+    function dati(f, latlng) {
+        var el = L.DomUtil.create("div", "nog-popup-saturs");
+        el.innerHTML = f.properties.popup;
+        var poga = L.DomUtil.create("a", "nog-poga", el);
+        poga.href = "#";
+        poga.innerHTML = "[[SVG:add_box:#ffffff]] Iezīmēt nogabalu";
+        L.DomEvent.on(poga, "click", function(ev) { L.DomEvent.stop(ev); karte.closePopup(); izveidot(f); });
+        L.popup({maxWidth: 360}).setLatLng(latlng).setContent(el).openOn(karte);
     }
     var slanis = L.geoJSON({{ this.dati }}, {
         style: function(f) { return f.properties.stils; },
@@ -658,7 +786,7 @@ _NOGABALI_JS = Template(_ar_ikonam("""
             layer.on("click", function(e) {
                 if (bk().aiznemts) return;
                 L.DomEvent.stopPropagation(e);
-                izveidot(f);
+                if (bk().iezimesana) { izveidot(f); } else { dati(f, e.latlng); }
             });
             layer.on("contextmenu", function(e) {
                 L.DomEvent.stopPropagation(e);
@@ -668,9 +796,9 @@ _NOGABALI_JS = Template(_ar_ikonam("""
                 B.izveleties(null);
                 B.izvelne(e.containerPoint, null, [
                     ["[[SVG:add_box:#16A34A]] Iezīmēt nogabalu kā figūru", function() { B.aizvertIzvelni(); izveidot(f); }],
-                    ["[[SVG:info:#2563EB]] Nogabala dati", function() {
+                    ["[[SVG:info:#2563EB]] Nogabala dati (VMD)", function() {
                         B.aizvertIzvelni();
-                        L.popup({maxWidth: 360}).setLatLng(e.latlng).setContent(f.properties.popup).openOn(karte);
+                        dati(f, e.latlng);
                     }],
                 ]);
             });
@@ -876,6 +1004,16 @@ _STILS = """
 .bk-padoms {position: absolute; z-index: 1000; background: rgba(17,24,39,.9); color: #fff;
   font: 12px system-ui, sans-serif; padding: 5px 8px; border-radius: 4px; white-space: nowrap;}
 .nog-popup td:first-child {color: #666; white-space: nowrap;}
+.nog-poga {display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px;
+  background: #ff4b4b; color: #fff !important; border-radius: 6px; padding: 6px 10px; font: 600 12px system-ui, sans-serif;
+  text-decoration: none;}
+.nog-poga:hover {background: #e03e3e;}
+.bk-riki a.bk-rezims.bk-aktivs-rikss {background: #dcfce7; box-shadow: inset 0 0 0 2px #16A34A;}
+.bk-iezimesana .leaflet-interactive {cursor: copy !important;}
+.bk-legenda {background: rgba(255,255,255,.92); border-radius: 6px; padding: 6px 9px; font: 11px/1.5 system-ui, sans-serif;
+  color: #111; box-shadow: 0 1px 4px rgba(0,0,0,.3);}
+.bk-legenda i {display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px;}
+.bk-legenda i.bk-svitra {background: transparent; border: 2px dashed; width: 9px; height: 9px;}
 </style>
 """
 
@@ -891,8 +1029,7 @@ def _elements(template: Template, **kw) -> MacroElement:
 def _etikete(o: dict) -> str:
     m = mervienibas(o["geometry"])
     if ir_laukums(o):
-        p = m["garums_m"]
-        mers = f"{m['platiba_ha']:.2f} ha · " + (f"{p:.0f} m" if p < 1000 else f"{p / 1000:.2f} km")
+        mers = f"{m['platiba_ha']:.2f} ha"
     elif o["geometry"]["type"] == "LineString":
         mers = f"{m['garums_m']:.0f} m"
     else:
@@ -912,28 +1049,24 @@ def _wms(s, opacity: float, overlay: bool) -> folium.WmsTileLayer:
 
 
 def _nog_popup(n, apz: str) -> str:
+    """VMD (vai PDF) dati nogabala uznirstošajā logā."""
     v0 = sakotnejie.get(apz)
-    v = cirsmas_vertejumi.get(apz)
-    rindas = [("Nogabals", f"<b>{apz}</b>"), ("Platība", f"{n.platiba_ha:.2f} ha"),
-              ("Kategorija", n.zemes_veids)]
+    rindas_ = [("Nogabals", f"<b>{apz}</b>"), ("Platība", f"{n.platiba_ha:.2f} ha"),
+               ("Kategorija", n.zemes_veids)]
     if n.ir_mezaudze:
-        rindas += [("Formula", n.formula or "—"), ("Vecums", f"{n.vecums or '—'} g."),
-                   ("Bonitāte", n.bonitate or "—"),
-                   ("H / D", f"{n.vid_augstums or '—'} m / {n.vid_caurmers or '—'} cm"),
-                   ("Meža tips", n.meza_tips or "—"),
-                   ("Šķērslaukums", f"{n.skerslaukums:g} m²/ha" if n.skerslaukums else "—"),
-                   ("Krāja", f"{n.kraja_m3_ha:.0f} m³/ha" if n.kraja_m3_ha else "—")]
+        rindas_ += [("Formula", n.formula or "—"), ("Vecums", f"{n.vecums or '—'} g."),
+                    ("Bonitāte", n.bonitate or "—"),
+                    ("H / D", f"{n.vid_augstums or '—'} m / {n.vid_caurmers or '—'} cm"),
+                    ("Meža tips", meza_tipa_nosaukums(n.meza_tips) or "—"),
+                    ("Šķērslaukums", f"{n.skerslaukums:g} m²/ha" if n.skerslaukums else "—"),
+                    ("Krāja", f"{n.kraja_m3_ha:.0f} m³/ha" if n.kraja_m3_ha else "—")]
     if apz in uzmerits:
-        rindas.append(("Uzmērīts kartē", f"<b>{uzmerits[apz]:.2f} ha</b>"))
+        rindas_.append(("Iezīmēts kartē", f"<b>{uzmerits[apz]:.2f} ha · {apjoms_pec_apz.get(apz, 0):.0f} m³</b>"))
     if v0 is not None:
-        rindas.append(("Sistēmas lēmums", f"<b>{v0.cirtes_nosaukums}</b>"
-                       + f"<br><small>{v0.pamatojums}</small>"))
-    if v is not None and v.cirtams and apz in uzmerits:
-        from cirsma.sortiment import vertejuma_apjoms
-        rindas.append(("Cērtamais apjoms", f"<b>{vertejuma_apjoms(v)[0]:.0f} m³</b>"))
-    for p in n.piezimes[:4]:
-        rindas.append(("Piezīme", p))
-    return "<table class='nog-popup'>" + "".join(f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in rindas) \
+        rindas_.append(("Sistēmas lēmums", f"<b>{v0.cirtes_nosaukums}</b><br><small>{v0.pamatojums}</small>"))
+    for p_ in n.piezimes[:4]:
+        rindas_.append(("Piezīme", p_))
+    return "<table class='nog-popup'>" + "".join(f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in rindas_) \
         + "</table>"
 
 
@@ -945,24 +1078,22 @@ def _nogabalu_slanis() -> dict:
         if n is None:
             continue
         v0 = sakotnejie.get(apz)
-        if apz in uzmerits and v0 is not None and v0.cirtams:
-            stils = {"color": "#ffffff", "weight": 2.5, "fillColor": "#e5484d", "fillOpacity": 0.12}
-        elif apz in uzmerits:     # atzīmēts, bet neatbilst kailcirtei
-            stils = {"color": "#f59e0b", "weight": 2.5, "dashArray": "2 4", "fillOpacity": 0.05,
-                     "fillColor": "#f59e0b"}
-        elif v0 is not None and v0.cirtes_veids == "kopsana":
-            stils = {"color": "#f59e0b", "weight": 2.5, "dashArray": "6 4", "fillOpacity": 0.05,
-                     "fillColor": "#f59e0b"}
+        veids = v0.cirtes_veids if v0 is not None else None
+        if apz in uzmerits:          # iezīmēts — figūra ir virsū, nogabals tikai iezīmēts ar baltu
+            stils = {"color": "#ffffff", "weight": 2.5, "fillOpacity": 0.05}
+        elif veids == KOPSANA:
+            stils = {"color": "#93c5fd", "weight": 2.5, "dashArray": "6 4", "fillOpacity": 0.05,
+                     "fillColor": "#93c5fd"}
         elif v0 is not None and v0.atlauta_kailcirte:
             stils = {"color": "#4ade80", "weight": 2.5, "dashArray": "6 4", "fillOpacity": 0.05,
                      "fillColor": "#4ade80"}
         else:
             stils = {"color": "#ffffff", "weight": 1.2, "opacity": 0.9, "fillOpacity": 0.02}
-        statuss = "Kopšanas cirte" if (v0 is not None and v0.cirtes_veids == "kopsana") else CIRSMAS_STATUSS
+        statuss = VEIDS_STATUSS.get(veids, CIRSMAS_STATUSS) if veids else CIRSMAS_STATUSS
         features.append({"type": "Feature", "geometry": g, "properties": {
             "stils": stils, "uzraksts": str(n.nr), "popup": _nog_popup(n, apz),
-            "nosaukums_kartei": ("Kopšana " if statuss != CIRSMAS_STATUSS else "Cirsma ") + apz,
-            "statuss_kartei": statuss, "krasa_kartei": STATUSI[statuss]}})
+            "nosaukums_kartei": ("Kopšana " if statuss == "Kopšanas cirte" else "Cirsma ") + apz,
+            "statuss_kartei": statuss}})
     return {"type": "FeatureCollection", "features": features}
 
 
@@ -981,9 +1112,9 @@ def uzbuvet_karti(iev: dict) -> folium.Map:
     skats = iev["skats"] or LATVIJA
     m = folium.Map(location=skats["center"], zoom_start=skats["zoom"], tiles=None,
                    control_scale=True, max_zoom=21, prefer_canvas=False)
-    _wms(PAMATKARTES[pamatkarte], 1.0, overlay=False).add_to(m)
-    for nos in parklajumi:
-        _wms(PARKLAJUMI[nos], caurspidigums, overlay=True).add_to(m)
+    _wms(ORTOFOTO, 1.0, overlay=False).add_to(m)
+    for slanis in parklajumi:
+        _wms(slanis, caurspidigums, overlay=True).add_to(m)
 
     m.get_root().header.add_child(folium.Element(_STILS))
     m.add_child(_elements(_EIROPA_JS))
@@ -1004,6 +1135,7 @@ def uzbuvet_karti(iev: dict) -> folium.Map:
         f["properties"]["etikete"] = _etikete(o)
     m.add_child(_elements(_OBJEKTI_JS, dati=json.dumps(dati, ensure_ascii=False),
                           fg_el=fg, statusi=json.dumps(STATUSI, ensure_ascii=False),
+                          laukuma_statusi=json.dumps(LAUKUMA_STATUSI, ensure_ascii=False),
                           pastavigi="true" if uzraksti else "false"))
     m.add_child(_elements(_LATVISKI_JS))
     plugins.Draw(
@@ -1046,7 +1178,7 @@ def uzbuvet_karti(iev: dict) -> folium.Map:
 def kartes_fragments() -> None:
     # Karti būvē no jauna tikai, ja mainās kas ārpus kartes (imports, tabula, slāņi, zemes vienība…).
     # Izmaiņas, kas veiktas pašā kartē, tajā jau ir — pārzīmējot iframe pārlādētos un lapa "noraustītos".
-    atsl = (ss.karte_versija, pamatkarte, tuple(parklajumi), caurspidigums, uzraksti, aktiva_zv,
+    atsl = (ss.karte_versija, tuple(s_.nosaukums for s_ in parklajumi), caurspidigums, uzraksti, aktiva_zv,
             inv.zemes_vieniba if inv else None, len(nog_robezas), tuple(z["kadastrs"] for z in ss.karte_zv),
             str(ss.get("karte_markieris")))
     if ss.get("karte_html_atsl") != atsl or ss.get("karte_html_ievade") is None:
@@ -1086,382 +1218,429 @@ def kartes_fragments() -> None:
         st.rerun(scope="app")
 
 
-k1, k2, k3 = st.columns([1, 1, 4])
-if k1.button(":material/zoom_in: Pietuvināt objektiem", disabled=not (objekti or ss.karte_zv), use_container_width=True):
+# --- Pogas virs kartes ----------------------------------------------------------
+cirtami_nog = [apz for apz, v0 in sakotnejie.items()
+               if v0 is not None and v0.cirtams and apz in nog_robezas and apz not in uzmerits]
+
+
+def _iezimet_cirtamos() -> None:
+    jau = set(uzmeritas_visas(ss.karte_objekti, nog_robezas))
+    ss.karte_objekti = ss.karte_objekti + automatiskas_cirsmas(inv, nog_robezas, nt, izlaist=jau)
+    _mainits()
+
+
+def _notirit() -> None:
+    ss.karte_objekti, ss.karte_importeti, ss.karte_rindu_lab = [], set(), {}
+    _mainits()
+
+
+k1, k2, k3, k4 = st.columns([1.15, 1.35, 1, 3.2], vertical_alignment="center")
+if k1.button(":material/zoom_in: Pietuvināt", disabled=not (objekti or ss.karte_zv), use_container_width=True,
+             help="Pietuvināt iezīmētajām cirsmām un zemes vienībām"):
     ss.karte_fokuss = ss.karte_fokuss_html = None
     _mainits(pietuvinat=True)
-if k2.button(":material/delete: Notīrīt visu", disabled=not objekti, use_container_width=True):
-    ss.karte_objekti, ss.karte_importeti = [], set()
-    _mainits()
-    st.rerun()
-k3.caption("**Klikšķis uz nogabala** — iezīmē to kā figūru · **velc virsotnes** (tuvinot līdz 16+) — robeža un "
-           "platība mainās · **labais taustiņš** uz figūras — statuss, sadalīt ar joslu, dzēst (tās pašas "
-           "darbības ir kreisajā rīkjoslā; Delete dzēš izvēlēto). Zīmēšana un :material/straighten: mērījums — rīki kreisajā pusē.")
+k2.button(f":material/forest: Iezīmēt cērtamos ({len(cirtami_nog)})", disabled=not cirtami_nog,
+          on_click=_iezimet_cirtamos, use_container_width=True,
+          help="Kailcirtei un kopšanai atbilstošie nogabali (kartē — zaļa / zila svītrlīnija) tiek iezīmēti "
+               "pēc to robežām; kailcirti virs max platības sadala ar atdalošo joslu.")
+with k3.popover(":material/delete: Notīrīt", disabled=not objekti, use_container_width=True):
+    st.write("Dzēst visas figūras un labojumus?")
+    st.button("Jā, notīrīt", type="primary", on_click=_notirit, key="karte_notirit_ja")
+k4.caption("**Klikšķis uz nogabala** — VMD dati · :material/add_box: rīkjoslā — **iezīmēšanas režīms**: "
+           "klikšķis iezīmē visu nogabalu · **klikšķis uz figūras** — izvēlas to: velc virsotnes, malu garumi · "
+           "**labais taustiņš** — cirtes veids, sadalīt ar joslu, dzēst.")
 
 kartes_fragments()
 objekti = ss.karte_objekti
 
-# --- Tūlītējs rezultāts zem kartes ------------------------------------------------
-if objekti:
-    kc = [o for o in objekti if o.get("statuss") == CIRSMAS_STATUSS and ir_laukums(o)]
-    kc = [o for o in objekti if o.get("statuss") in ("Kailcirte", "Kopšanas cirte", "Izlases cirte")
-          and ir_laukums(o)]
-    if not kc:
-        st.info("Uzzīmētajiem laukumiem nav cirtes statusa (Kailcirte / Kopšanas cirte / Izlases cirte) — "
-                "tabulā zemāk nomaini statusu, lai laukums nonāktu aprēķinā.")
-    elif inv is None:
-        st.warning("Aprēķinam vajag nogabalu datus: sānjoslā atrodi zemes vienību pēc kadastra "
-                   "apzīmējuma vai ielādē inventarizācijas PDF.")
-    elif not uzmerits:
-        st.warning("Iezīmētā cirsma nepārklājas ne ar vienu šīs zemes vienības nogabalu"
-                   + ("" if nog_robezas else " (nogabalu robežas nav zināmas — tabulā kolonnā "
-                      "**Nogabals** piesaisti laukumu nogabalam)") + ".")
-    elif kartes_fin is not None:
-        iezimets = kopplatiba_ha(kc)
-        uz_nog = sum(uzmerits.values())
-        with st.container(border=True):
-            r1, r2, r3, r4 = st.columns(4)
-            r1.metric("Iezīmētā cirsma", f"{iezimets:.2f} ha",
-                      help="Visu kailcirtes laukumu platība (LKS-92), pārklāšanās netiek skaitītas divreiz")
-            r2.metric("Cērtamais apjoms", f"{kartes_fin.kopejais_m3:,.0f} m³")
-            r3.metric("Max iegādes summa", f"{kartes_fin.max_iegades_summa:,.0f} EUR")
-            r4.metric("Cena", f"{kartes_fin.cena_eur_m3:.2f} €/m³")
-            st.caption("Pa nogabaliem: " + " · ".join(f"**{k}** {v:.2f} ha" for k, v in uzmerits.items()))
-            if iezimets - uz_nog >= 0.01:
-                st.caption(f"ℹ️ No iezīmētajiem {iezimets:.2f} ha uz meža nogabaliem ir {uz_nog:.2f} ha; "
-                           f"{iezimets - uz_nog:.2f} ha atrodas ārpus nogabaliem (ceļš, lauce, cita zeme vai "
-                           "kaimiņu zeme) un netiek vērtēti.")
-            for b in blakus_bridinajumi:
-                st.warning(b)
-            neatb = [k for k in uzmerits if sakotnejie.get(k) is not None and not sakotnejie[k].cirtams]
-            if neatb:
-                st.caption("⚠ Kailcirtei neatbilst: " + ", ".join(neatb)
-                           + (" — iekļauti aprēķinā." if ss.karte_visi else " — aprēķinā nav iekļauti."))
-
-# --- Nogabali ------------------------------------------------------------------
-
-
-def _iezimet_cirsmu(apzimejumi_: list[str]) -> None:
-    """Kopē nogabalu robežas kā rediģējamus kailcirtes laukumus."""
-    for apz in apzimejumi_:
-        g = nog_robezas.get(apz)
-        if not g:
-            continue
-        poligoni = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
-        for i, c in enumerate(poligoni):
-            geom = {"type": "Polygon",
-                    "coordinates": [[[round(x, 6), round(y, 6)] for x, y, *_ in r] for r in c]}
-            nos = f"Cirsma {apz}" + (f" ({i + 1})" if len(poligoni) > 1 else "")
-            ss.karte_objekti = ss.karte_objekti + [jauns_objekts(geom, nos, statuss=CIRSMAS_STATUSS)]
-    _mainits()
-
-
-st.subheader("Nogabali")
 if len(zv_kodi) > 1:
     st.selectbox("Zemes vienība", zv_kodi, key="karte_aktiva_zv",
-                 help="Kuras zemes vienības nogabalus rādīt un vērtēt")
+                 help="Kuras zemes vienības nogabalu datus izmantot aprēķinā")
 if mvr_kluda:
     st.warning(f"Meža valsts reģistra dati nav pieejami: {mvr_kluda}")
 if pdf_kluda:
     st.error(f"Neizdevās nolasīt PDF: {pdf_kluda}")
+if inv is not None:
+    st.caption("Nogabalu dati: " + (f"inventarizācijas PDF **{ss.inv_pdf['nosaukums']}**" if inv is inv_pdf
+                                     else "Meža valsts reģistrs (VMD atvērtie dati)")
+               + f" · zemes vienība {inv.zemes_vieniba or aktiva_zv or '—'} · {len(inv.nogabali)} nogabali"
+               + ("" if nog_robezas else " · robežas nav pieejamas"))
 
-if inv is None:
-    st.info("Atrodi zemes vienību pēc kadastra apzīmējuma (sānjosla) — nogabali ar robežām un "
-            "taksācijas datiem tiks ielādēti no Meža valsts reģistra. Vai ielādē inventarizācijas PDF.")
+# --- Iezīmētās cirsmas ---------------------------------------------------------------
+RINDU_KOLONNAS = {"Nr.": "nr", "Platība ha": "platiba_ha", "Meža tips": "meza_tips", "Formula": "formula",
+                  "H m": "vid_augstums", "D cm": "vid_caurmers", "G m²/ha": "skerslaukums",
+                  "m³/ha": "kraja_m3_ha"}
+assert set(RINDU_KOLONNAS.values()) == set(LABOJAMIE)
+
+
+def _bazes_vertibas(r, numurs: str) -> dict:
+    """Rindas vērtības bez lietotāja labojumiem (salīdzināšanai — vai lauks tiešām labots)."""
+    b = {"nr": numurs, "platiba_ha": round(r.platiba_kartes, 2)}
+    if r.bazes is not None:
+        for lauks in ("formula", "vid_augstums", "vid_caurmers", "skerslaukums", "kraja_m3_ha"):
+            b[lauks] = getattr(r.bazes, lauks)
+        b["meza_tips"] = meza_tipa_nosaukums(r.bazes.meza_tips)
+    return b
+
+
+def _vienads(a, b) -> bool:
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) < 1e-6
+    return a == b
+
+
+def _saglabat_rindas(atsl: str, atslegas: list[str], obj_ids: list[str], bazes: list[dict]) -> None:
+    kludas = []
+    for rinda, izm in ss[atsl].get("edited_rows", {}).items():
+        i = int(rinda)
+        lab = dict(ss.karte_rindu_lab.get(atslegas[i], {}))
+        for kol, v in izm.items():
+            if kol == "Cirtes veids":
+                if v:
+                    for o in ss.karte_objekti:
+                        if o["id"] == obj_ids[i]:
+                            o["statuss"] = v
+                    ss.karte_versija += 1          # krāsa kartē
+                continue
+            lauks = RINDU_KOLONNAS.get(kol)
+            if lauks is None:
+                continue
+            if v is None or v == "" or (isinstance(v, float) and v != v):
+                lab.pop(lauks, None)                # notīrīta šūna -> VMD / PDF / kartes vērtība
+                continue
+            if lauks == "formula":
+                v = " ".join(str(v).split())
+                kl = formulas_kluda(v)
+                if kl:
+                    kludas.append(f"Formula «{v}» netika pieņemta: {kl}. Piemērs: 5B5E vai 6P3E1B80.")
+                    continue
+            elif lauks == "nr":
+                v = str(v).strip()
+            if _vienads(v, bazes[i].get(lauks)):
+                lab.pop(lauks, None)
+            else:
+                lab[lauks] = v
+        if lab:
+            ss.karte_rindu_lab[atslegas[i]] = lab
+        else:
+            ss.karte_rindu_lab.pop(atslegas[i], None)
+    ss.karte_rindu_kludas = kludas
+    ss.karte_tabula_v += 1
+
+
+st.subheader(":material/forest: Iezīmētās cirsmas")
+if not cirsmu_rindas:
+    if inv is None and not objekti:
+        st.info("Sānjoslā atrodi zemes vienību pēc kadastra apzīmējuma — nogabali ar robežām un VMD datiem "
+                "parādīsies kartē. Tad iezīmē cirsmas.")
+    else:
+        st.info("Iezīmē cirsmu: rīkjoslā ieslēdz :material/add_box: iezīmēšanas režīmu un klikšķini uz "
+                "nogabaliem, zīmē laukumu ar ⬠ rīku vai spied **Iezīmēt cērtamos**.")
 else:
-    avots = (f"inventarizācijas PDF **{ss.inv_pdf['nosaukums']}**" if inv is inv_pdf
-             else "Meža valsts reģistra atvērtie dati (VMD, atjauno reizi ceturksnī)")
-    st.caption(f"Zemes vienība **{inv.zemes_vieniba or aktiva_zv or '—'}** · {len(inv.nogabali)} nogabali · "
-               f"dati: {avots}" + (" · robežas: MVR" if nog_robezas else " · nogabalu robežas nav pieejamas"))
-    nog_rindas = []
-    for n in inv.nogabali:
-        apz = n.apzimejums
-        v0 = sakotnejie.get(apz)
-        nog_rindas.append({
-            "Nogabals": apz, "Platība ha": n.platiba_ha, "Uzmērīts kartē ha": uzmerits.get(apz),
-            "Kategorija": n.zemes_veids, "Formula": n.formula,
-            "Valdošā suga": SUGU_NOSAUKUMI.get(valdosa_suga(n.formula), "") if n.formula else "",
-            "Vecums": n.vecums, "Bonitāte": n.bonitate, "Krāja m³/ha": n.kraja_m3_ha,
-            "G m²/ha": n.skerslaukums, "Meža tips": n.meza_tips,
-            "Sistēmas lēmums": v0.cirtes_nosaukums if v0 else "",
-            "Pamatojums": v0.pamatojums if v0 else "",
+    sakuma_nr = rindu_numuri(cirsmu_rindas, inv)
+    tabula, atslegas, obj_ids, bazes = [], [], [], []
+    for r, n in zip(cirsmu_rindas, aprekins.nogabali):
+        a = r.atslega
+        piez = aprekins.piezimes.get(a, [])
+        tabula.append({
+            "Nr.": aprekins.numuri[a], "Cirtes veids": r.statuss, "Platība ha": round(n.platiba_ha, 2),
+            "Meža tips": n.meza_tips or "", "Formula": n.formula or "", "H m": n.vid_augstums, "D cm": n.vid_caurmers,
+            "G m²/ha": n.skerslaukums, "m³/ha": n.kraja_m3_ha, "Apjoms m³": aprekins.apjomi.get(a, 0.0),
+            "Piez.": ("✎" if ss.karte_rindu_lab.get(a) else "") + ("⚠" if any(p.startswith("⚠") for p in piez) else "")
+                     + ("ℹ" if any(p.startswith("ℹ") for p in piez) else ""),
         })
-    izvele = st.dataframe(
-        pd.DataFrame(nog_rindas), hide_index=True, use_container_width=True,
-        on_select="rerun", selection_mode="multi-row", key=f"nog_tabula_{aktiva_zv}",
-        column_config={
-            "Platība ha": st.column_config.NumberColumn(format="%.2f"),
-            "Uzmērīts kartē ha": st.column_config.NumberColumn(
-                format="%.2f", help="Kailcirtes laukumu daļa šajā nogabalā (automātiski pēc robežām "
-                                    "vai pēc manuālas piesaistes)"),
-            "Krāja m³/ha": st.column_config.NumberColumn(format="%.0f"),
-            "Pamatojums": st.column_config.TextColumn(width="large"),
-        },
-    )
-    atlasiti = [nog_rindas[i]["Nogabals"] for i in (izvele.selection.rows if izvele else [])]
-    b1, b2, b3 = st.columns([2, 2, 3])
-    b1.button(f":material/edit: Iezīmēt kā cirsmu ({len(atlasiti)})", disabled=not (atlasiti and nog_robezas),
-              on_click=_iezimet_cirsmu, args=(atlasiti,), use_container_width=True, type="primary",
-              help="Nogabala robeža tiek nokopēta kā kailcirtes laukums — kartē to var labot (✎), "
-                   "un aprēķins pārrēķinās pēc uzmērītās platības.")
-    cirtami = [r["Nogabals"] for r in nog_rindas if r["Sistēmas lēmums"] in ("Kailcirte", "Kopšanas cirte")]
-
-    def _iezimet_cirtamos() -> None:
-        jau = set(uzmeritas_visas(ss.karte_objekti, nog_robezas))
-        ss.karte_objekti = ss.karte_objekti + automatiskas_cirsmas(inv, nog_robezas, nt, izlaist=jau)
-        _mainits()
-
-    b2.button(f":material/forest: Iezīmēt visus cērtamos ({len(cirtami)})", disabled=not (cirtami and nog_robezas),
-              on_click=_iezimet_cirtamos, use_container_width=True,
-              help="Kailcirtes un kopšanas poligoni pēc nogabalu robežām; kailcirti virs max platības "
-                   "sadala ar atdalošo joslu. Jau iezīmētos nogabalus izlaiž.")
-    b3.caption("Atzīmē rindas tabulā vai uzzīmē cirsmu kartē — laukums automātiski tiek sadalīts pa "
-               "nogabaliem. Kartē uzklikšķini uz nogabala, lai redzētu tā datus.")
-
-with st.expander(":material/description: Inventarizācijas PDF (precīzāki dati nekā reģistrā)", expanded=False):
-    jauns_pdf = st.file_uploader("VMD vai gabali.lv nogabalu PDF", type="pdf", key="karte_pdf")
-    if jauns_pdf and (not ss.get("inv_pdf") or ss.inv_pdf["baiti"] != jauns_pdf.getvalue()):
-        ss.inv_pdf = {"baiti": jauns_pdf.getvalue(), "nosaukums": jauns_pdf.name}
-        pdf_inv = _nolasit_pdf(ss.inv_pdf["baiti"])
-        if pdf_inv.zemes_vieniba and pdf_inv.zemes_vieniba not in zv_kodi:
-            _meklet_kadastru([pdf_inv.zemes_vieniba])
-        st.rerun()
-    if inv_pdf is not None:
-        zv = next((z for z in ss.karte_zv if z["kadastrs"] == inv_pdf.zemes_vieniba), None)
-        st.caption(f"Ielādēts: **{ss.inv_pdf['nosaukums']}** · {inv_pdf.avots} · NĪ {inv_pdf.ipasums or '—'} · "
-                   f"zemes vienība {inv_pdf.zemes_vieniba or '—'} · {len(inv_pdf.nogabali)} nogabali"
-                   + (f" · kadastrā {zv['platiba_ha']:.2f} ha" if zv and zv["platiba_ha"] else ""))
-    st.caption("Ja PDF ir ielādēts, aprēķinā izmanto PDF datus, bet nogabalu robežas — no reģistra.")
-
-nogabali = nogabalu_saraksts(inv) if inv else {}
-
-# --- Objektu tabula -------------------------------------------------------------
-st.subheader("Objekti")
-if not objekti:
-    st.info("Uzzīmē laukumu kartē (⬠ rīks kreisajā pusē) vai importē KML failu.")
-else:
-    laukumi = [o for o in objekti if ir_laukums(o)]
-    pa_statusiem: dict[str, float] = {}
-    for o in laukumi:
-        pa_statusiem[o["statuss"]] = pa_statusiem.get(o["statuss"], 0) + mervienibas(o["geometry"])["platiba_ha"]
-    c = st.columns(4)
-    c[0].metric("Objekti", len(objekti))
-    c[1].metric("Laukumu platība (bez pārklāšanās)", f"{kopplatiba_ha(laukumi):.2f} ha")
-    c[2].metric("Kailcirte", f"{pa_statusiem.get('Kailcirte', 0):.2f} ha")
-    c[3].metric("Citas cirtes", f"{pa_statusiem.get('Kopšanas cirte', 0) + pa_statusiem.get('Izlases cirte', 0):.2f} ha")
-
-    # KML krāsas -> statuss (importētajiem failiem)
-    krasas: dict[str, int] = {}
-    for o in objekti:
-        if o.get("krasa"):
-            krasas[o["krasa"]] = krasas.get(o["krasa"], 0) + 1
-    if krasas:
-        with st.expander(f":material/palette: Importēto krāsu nozīme ({len(krasas)} krāsas)", expanded=len(krasas) > 1):
-            st.caption("Piešķir statusu visiem importētajiem objektiem ar vienu krāsu.")
-            for kr, sk in krasas.items():
-                a, b, cc = st.columns([1, 3, 1])
-                a.markdown(f"<div style='background:{kr};height:28px;border-radius:4px;margin-top:4px'></div>",
-                           unsafe_allow_html=True)
-                izv = b.selectbox(f"{kr} · {sk} obj.", list(STATUSI), key=f"krasa_{kr}",
-                                  label_visibility="visible")
-                if cc.button("Piemērot", key=f"krasa_btn_{kr}", use_container_width=True):
-                    for o in objekti:
-                        if o.get("krasa") == kr:
-                            o["statuss"] = izv
-                    _mainits()
-                    st.rerun()
-
-    rindas = []
-    for o in objekti:
-        m = mervienibas(o["geometry"])
-        veids = {"Polygon": "Laukums", "LineString": "Līnija", "Point": "Punkts"}.get(o["geometry"]["type"], "?")
-        rindas.append({
-            "Nosaukums": o["nosaukums"], "Statuss": o["statuss"], "Nogabals": o.get("nogabals"),
-            "Veids": veids,
-            "Platība ha": m["platiba_ha"] if veids == "Laukums" else None,
-            "Perimetrs / garums m": m["garums_m"] if veids != "Punkts" else None,
-            "Nogabali (pēc robežām)": ("; ".join(f"{k}: {v:.2f} ha" for k, v in
-                                                 objekta_sadalijums(o, nog_robezas).items())
-                                       if veids == "Laukums" and nog_robezas and not o.get("nogabals")
-                                       else ""),
-            "LKS-92 x": m["x"], "LKS-92 y": m["y"],
-            "Piezīmes": o.get("piezimes") or "",
-        })
-
-    def _saglabat_tabulu(atsl: str, ids: list[str]) -> None:
-        st_ed = ss[atsl]
-        pec_id = {o["id"]: o for o in ss.karte_objekti}
-        lauki = {"Nosaukums": "nosaukums", "Statuss": "statuss", "Nogabals": "nogabals",
-                 "Piezīmes": "piezimes"}
-        for rinda, izm in st_ed.get("edited_rows", {}).items():
-            o = pec_id[ids[int(rinda)]]
-            for kol, v in izm.items():
-                if kol == "Nogabals":
-                    o["nogabals"] = v.split(" · ")[0] if v else None
-                elif kol in lauki:
-                    o[lauki[kol]] = v or ("" if kol == "Piezīmes" else o[lauki[kol]])
-        dzest = {ids[i] for i in st_ed.get("deleted_rows", [])}
-        if dzest:
-            ss.karte_objekti = [o for o in ss.karte_objekti if o["id"] not in dzest]
-        ss.karte_versija += 1
-
-    ids = [o["id"] for o in objekti]
-    atsl = f"karte_tabula_{ss.karte_versija}_{ss.get('karte_tabula_v', 0)}"
-    df = pd.DataFrame(rindas)
-    nog_opcijas = list(nogabali.values())
-    if nogabali:
-        df["Nogabals"] = [nogabali.get(o.get("nogabals"), o.get("nogabals")) for o in objekti]
+        atslegas.append(a)
+        obj_ids.append(r.obj_id)
+        bazes.append(_bazes_vertibas(r, sakuma_nr[a]))
+    df_r = pd.DataFrame(tabula)
+    for k_ in ("Platība ha", "H m", "D cm", "G m²/ha", "m³/ha", "Apjoms m³"):
+        df_r[k_] = pd.to_numeric(df_r[k_], errors="coerce")
+    atsl_r = f"karte_rindas_{ss.karte_tabula_v}_{ss.karte_versija}"
     st.data_editor(
-        df, key=atsl, on_change=_saglabat_tabulu, args=(atsl, ids), hide_index=True,
-        use_container_width=True, num_rows="delete",
-        disabled=["Veids", "Platība ha", "Perimetrs / garums m", "LKS-92 x", "LKS-92 y",
-                  "Nogabali (pēc robežām)"]
-        + ([] if nogabali else ["Nogabals"]),
+        df_r, key=atsl_r, on_change=_saglabat_rindas, args=(atsl_r, atslegas, obj_ids, bazes),
+        hide_index=True, use_container_width=True, disabled=["Apjoms m³", "Piez."],
+        height=min(36 * (len(df_r) + 1) + 3, 36 * 16 + 3),
         column_config={
-            "Statuss": st.column_config.SelectboxColumn(
-                options=list(STATUSI), required=True,
-                help="Nosaka krāsu un cirtes veidu: Kailcirte / Kopšanas cirte / Izlases cirte laukumi "
-                     "nonāk aprēķinā; Atdalošā josla, Neiekļaut u.c. — ne."),
-            "Nogabals": (st.column_config.SelectboxColumn(
-                options=nog_opcijas, width="large",
-                help="Neobligāti: piesaisti visu laukumu vienam nogabalam. Ja tukšs un nogabalu "
-                     "robežas zināmas, laukums tiek sadalīts pa nogabaliem automātiski.")
-                if nogabali else st.column_config.TextColumn(help="Ielādē nogabalu PDF, lai varētu piesaistīt")),
-            "Platība ha": st.column_config.NumberColumn(format="%.2f", help="Aprēķināts LKS-92 (EPSG:3059)"),
-            "Perimetrs / garums m": st.column_config.NumberColumn(format="%.0f"),
-            "LKS-92 x": st.column_config.NumberColumn(format="%d", help="Centra austrumu koordināta (E)"),
-            "LKS-92 y": st.column_config.NumberColumn(format="%d", help="Centra ziemeļu koordināta (N)"),
-            "Piezīmes": st.column_config.TextColumn(width="medium"),
-            "Nogabali (pēc robežām)": st.column_config.TextColumn(width="medium"),
+            "Nr.": st.column_config.TextColumn(width=70, help="Nogabala numurs (vai laukuma nosaukums)."),
+            "Cirtes veids": st.column_config.SelectboxColumn(
+                options=[*CIRTES_STATUSI, "Neiekļaut"], required=True, width=175,
+                help="Mainot, mainās arī laukuma krāsa kartē. Ja laukums ir uz vairākiem nogabaliem, "
+                     "mainās visām tā rindām. Neiekļaut — laukums paliek kartē, bet nav aprēķinā."),
+            "Platība ha": st.column_config.NumberColumn(
+                min_value=0.0, step=0.01, format="%.2f", width=85,
+                help="Pēc kartē iezīmētā (LKS-92). Notīri šūnu, lai atgrieztos pie kartes platības."),
+            "Meža tips": st.column_config.SelectboxColumn(options=MEZA_TIPI, width=150,
+                                                          help="Nosaka max kailcirtes platību."),
+            "Formula": st.column_config.TextColumn(
+                width=150, help="Mežaudzes formula, piem., 5B5E vai 6P3E1B80 (koeficientu summa 10). "
+                                     "Nosaka apjoma sadalījumu pa sugām."),
+            "H m": st.column_config.NumberColumn(min_value=0, max_value=50, step=1, format="%d", width=58,
+                                                 help="Vidējais augstums. Mainot, krāja = G × veidaugstums(H)."),
+            "D cm": st.column_config.NumberColumn(min_value=0, max_value=120, step=1, format="%d", width=58,
+                                                  help="Vidējais caurmērs (kailcirtes kritērijs)."),
+            "G m²/ha": st.column_config.NumberColumn(min_value=0.0, max_value=80.0, step=0.1, format="%.1f",
+                                                     width=75, help="Šķērslaukums. Mainot, krāja = G × "
+                                                                    "veidaugstums(H); kopšanai un izlasei — izcērtamais G."),
+            "m³/ha": st.column_config.NumberColumn(min_value=0.0, step=1.0, format="%.0f", width=70,
+                                                   help="Krāja uz hektāru. Ievadīta vērtība aizstāj G × veidaugstums(H)."),
+            "Apjoms m³": st.column_config.NumberColumn(format="%.1f", width=85, help="Cērtamais apjoms (aprēķins)."),
+            "Piez.": st.column_config.TextColumn(width=55, help="✎ labots · ⚠ brīdinājums · ℹ informācija"),
         },
     )
-
-    parkl = parklasanas(objekti)
+    for kl in ss.pop("karte_rindu_kludas", None) or []:
+        st.error(kl)
+    st.caption("Labo jebkuru šūnu — apjomi un summas pārrēķinās uzreiz. Notīrīta šūna atjauno VMD / PDF / "
+               "kartes vērtību. Kailcirtei un apaugumam apjoms = m³/ha × platība; kopšanai un izlasei — "
+               "izcērtamais G × veidaugstums × platība.")
+    if ss.karte_rindu_lab and st.button(":material/undo: Atiestatīt visus labojumus", key="karte_lab_reset"):
+        ss.karte_rindu_lab = {}
+        ss.karte_tabula_v += 1
+        st.rerun()
+    for b in blakus_bridinajumi:
+        st.warning(b)
+    parkl = parklasanas([o for o in objekti if ir_cirtes_laukums(o)])
     if parkl:
         nos = {o["id"]: o["nosaukums"] for o in objekti}
-        st.warning("Laukumi pārklājas: " + "; ".join(
-            f"{nos[a]} ↔ {nos[b]} ({m2:.0f} m²)" for a, b, m2 in parkl)
-            + ". Kopplatībā pārklāšanās netiek skaitīta divreiz, bet nogabalu pārrēķinā gan — "
-              "precizē robežas ar ✎ rīku.")
+        st.warning("Laukumi pārklājas: " + "; ".join(f"{nos[a_]} ↔ {nos[b_]} ({m2:.0f} m²)" for a_, b_, m2 in parkl)
+                   + " — pārklāšanās platība aprēķinā tiek skaitīta divreiz; precizē robežas kartē.")
+    piezimes_visas = [(aprekins.numuri[r.atslega], p) for r in cirsmu_rindas
+                      for p in aprekins.piezimes.get(r.atslega, [])]
+    if piezimes_visas:
+        with st.expander(f"Piezīmes un brīdinājumi ({len(piezimes_visas)})",
+                         expanded=any(p.startswith("⚠") for _, p in piezimes_visas)):
+            st.markdown("\n".join(f"- **{nr}** — {p}" for nr, p in piezimes_visas))
 
-    # --- Eksports ---------------------------------------------------------------
-    e1, e2, e3 = st.columns(3)
-    e1.download_button(":material/download: KML (Google Earth, LVM GEO)", uz_kml(objekti), file_name="cirsmas.kml",
-                       mime="application/vnd.google-earth.kml+xml", use_container_width=True)
-    e2.download_button(":material/download: GeoJSON", json.dumps(uz_geojson(objekti), ensure_ascii=False, indent=1),
-                       file_name="cirsmas.geojson", mime="application/geo+json", use_container_width=True)
-    buf = io.BytesIO()
-    pd.DataFrame(rindas).to_excel(buf, index=False, sheet_name="Objekti")
-    e3.download_button(":material/download: Excel tabula", buf.getvalue(), file_name="cirsmas_objekti.xlsx",
-                       use_container_width=True)
+# --- Gala atskaite -----------------------------------------------------------------------
+pa_veidiem = aprekins.pa_cirtes_veidiem() if aprekins else []
+platiba_kopa = sum(g_["platiba"] for g_ in pa_veidiem)
+if aprekins and aprekins.fin.apjomi:
+    fin = aprekins.fin
+    st.subheader(":material/summarize: Gala atskaite")
+    c = st.columns(5)
+    c[0].metric("Cērtamā platība", f"{fmt(platiba_kopa, 2)} ha")
+    c[1].metric("Cērtamais apjoms", f"{fmt(fin.kopejais_m3, 0)} m³")
+    c[2].metric("Ieņēmumi", f"{fmt(fin.ienemumi_kopa, 0)} €")
+    c[3].metric("Max iegādes summa", f"{fmt(fin.max_iegades_summa, 0)} €")
+    c[4].metric("Cena", f"{fmt(fin.cena_eur_m3, 2)} €/m³",
+                help=f"{fmt(fin.max_iegades_summa / platiba_kopa if platiba_kopa else None, 0)} €/ha")
+    st.markdown("**Pa cirtes veidiem**")
+    st.dataframe(pd.DataFrame([{"Cirtes veids": g_["statuss"], "Nogabali": ";".join(g_["nogabali"]),
+                                "Platība ha": g_["platiba"], "Apjoms m³": g_["m3"]} for g_ in pa_veidiem]),
+                 hide_index=True, use_container_width=True,
+                 column_config={"Cirtes veids": st.column_config.TextColumn(width=190),
+                                "Nogabali": st.column_config.TextColumn(width="large"),
+                                "Platība ha": st.column_config.NumberColumn(format="%.2f", width=110),
+                                "Apjoms m³": st.column_config.NumberColumn(format="localized", width=110)})
+    t2, t3 = st.columns(2, gap="medium")
+    with t2:
+        st.markdown("**Apjoms pa sugām**")
+        kop_m3 = sum(fin.pa_sugam_m3.values()) or 1
+        st.dataframe(pd.DataFrame([{"Suga": SUGU_NOSAUKUMI.get(s_, s_), "m³": round(m3, 1),
+                                    "Daļa": m3 / kop_m3} for s_, m3 in fin.pa_sugam_m3.items()]),
+                     hide_index=True, use_container_width=True,
+                     column_config={"m³": st.column_config.NumberColumn(format="localized"),
+                                    "Daļa": st.column_config.NumberColumn(format="percent")})
+    with t3:
+        st.markdown("**Finanses**")
+        segums = fin.ienemumi_kopa - fin.izdevumi_kopa
+        fr = [{"Pozīcija": "Ieņēmumi no sortimentiem", "EUR": round(fin.ienemumi_kopa)}]
+        fr += [{"Pozīcija": p_, "EUR": -round(e)} for p_, e in fin.izdevumi.items()]
+        fr += [{"Pozīcija": f"Peļņas rezerve ({fin.pelna / segums:.0%})" if segums else "Peļņas rezerve",
+                "EUR": -round(fin.pelna)},
+               {"Pozīcija": "Max iegādes summa", "EUR": round(fin.max_iegades_summa)}]
+        st.dataframe(pd.DataFrame(fr), hide_index=True, use_container_width=True,
+                     column_config={"EUR": st.column_config.NumberColumn(format="localized")})
+    with st.expander("Sortimentu aprēķins (apjoms × cena)"):
+        st.dataframe(pd.DataFrame([x for x in fin.detalas if x["Apjoms m3"]]), hide_index=True,
+                     use_container_width=True,
+                     column_config={"Īpatsvars": st.column_config.NumberColumn("Iznākums", format="%.2f")})
+    st.caption("Cenas, sortimentu iznākums un izdevumi — lapā **Cenrādis**.")
 
-# --- Saglabāšana ------------------------------------------------------------------
-if objekti or ss.karte_zv:
-    _kc = [o for o in objekti if o.get("statuss") in ("Kailcirte", "Kopšanas cirte", "Izlases cirte")
-           and ir_laukums(o)]
-    _kops = {
-        "objekti": len(objekti), "platiba_ha": round(kopplatiba_ha(_kc), 2) if _kc else 0.0,
-        "zemes_vieniba": aktiva_zv, "datu_avots": "karte",
-        **({"m3": kartes_fin.kopejais_m3, "max_summa": kartes_fin.max_iegades_summa,
-            "cena_eur_m3": kartes_fin.cena_eur_m3} if kartes_fin is not None else {}),
-    }
+# --- Provizoriskais akts un saglabāšana -------------------------------------------------
+AKTA_LAUKI = ("akts_nosaukums", "akts_novads", "akts_pagasts", "akts_cirsma_eur", "akts_ipasums_eur",
+              "akts_attalums", "akts_pievesana", "akts_komentari", "akts_ierobezojumi")
 
-    def _kartes_dati() -> dict:
-        return {
-            "objekti": [dict(o) for o in ss.karte_objekti],
-            "kadastri": [z["kadastrs"] for z in ss.karte_zv], "kadastrs": aktiva_zv,
-            "skats": ss.get("karte_skats"), "karte_tikai": ss.get("karte_tikai", True),
-            "karte_visi": ss.get("karte_visi", True),
-            "pdf_nosaukums": ss.inv_pdf["nosaukums"] if ss.get("inv_pdf") else None,
-        }
 
-    with st.container(border=True):
-        saglabasanas_bloks(
-            "karte", noklusetais=" · ".join(x for x in (
-                (inv.ipasums if inv else None), aktiva_zv) if x) or "Karte",
-            kadastrs=aktiva_zv, dati_fn=_kartes_dati, kopsavilkums=_kops,
-            pdf=(ss.inv_pdf["nosaukums"], ss.inv_pdf["baiti"]) if (ss.get("inv_pdf") and inv is inv_pdf) else None,
-            virsraksts="Saglabāt karti")
-        st.caption("Saglabājas visas figūras, zemes vienības, kartes skats un ielādētais PDF. "
-                   "Atver lapā Saglabātie — karte atvērsies tieši tāda.")
+@st.cache_data(ttl=60, show_spinner=False)
+def _sinhronizacijas_statuss() -> dict | None:
+    g_ = glabatuve()
+    ier = g_.iestatijums("eksporta_sinhronizacija") if g_ else None
+    return ier["vertiba"] if ier else None
 
-# --- Pārrēķins ------------------------------------------------------------------
-ss.karte_aprekins = None
-if inv and objekti:
-    st.subheader("Cirsmas aprēķins pēc kartes")
-    if not uzmerits:
-        st.info("Uzzīmē kailcirtes laukumu nogabalu robežās (vai atzīmē nogabalus tabulā un spied "
-                "**Iezīmēt kā cirsmu**) — šeit uzreiz redzēsi apjomu un iegādes summu."
-                + ("" if nog_robezas else " Bez nogabalu robežām laukumu piesaisti nogabalam tabulā "
-                   "kolonnā **Nogabals**."))
+
+def _laiks(iso: str | None) -> str:
+    from datetime import datetime  # noqa: PLC0415
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+    if not iso:
+        return ""
+    return datetime.fromisoformat(iso).astimezone(ZoneInfo("Europe/Riga")).strftime("%d.%m. %H:%M")
+
+
+def _mapes_statuss(g_) -> str:
+    """Teksts zem pogām: vai Excel akts nonāk tīkla mapē."""
+    from datetime import datetime, timezone  # noqa: PLC0415
+    if g_ is None:
+        return ":material/warning: Datubāze nav pieejama — saglabāšana un Excel nosūtīšana uz mapi nedarbojas."
+    rindas_ = []
+    eid = ss.get("karte_pedejais_eksports")
+    e = g_.eksporta_statuss(eid) if eid else None
+    if e and e["saglabats"]:
+        rindas_.append(f":material/check_circle: **{e['faila_nosaukums']}** saglabāts tīkla mapē "
+                       f"{_laiks(e['saglabats'])}.")
+    elif e:
+        rindas_.append(f":material/schedule: **{e['faila_nosaukums']}** gaida sinhronizāciju ar tīkla mapi"
+                       + (f" (kļūda: {e['kluda']})" if e["kluda"] else "") + ".")
+    sinh = _sinhronizacijas_statuss()
+    if not sinh:
+        rindas_.append("Saglabājot Excel akts tiek ielikts datubāzē; tīkla mapē to ieraksta sinhronizācijas "
+                       "skripts (`scripts/eksports_uz_mapi.py`), kas vēl nav palaists.")
     else:
-        ir_pdf = inv is inv_pdf
-        pdf_id = hashlib.sha1(ss.inv_pdf["baiti"]).hexdigest() if ir_pdf else None
-        esosie = ss.labojumi if ir_pdf and ss.get("faila_id") == pdf_id else {}
-        t1, t2 = st.columns(2)
-        tikai = t1.toggle("Cirsmā tikai kartē atzīmētie nogabali", key="karte_tikai",
-                          help="Ieslēgts: nogabali bez kailcirtes laukuma kartē netiek cirsti. "
-                               "Izslēgts: pārējiem paliek sistēmas lēmums pēc kailcirtes kritērijiem.")
-        visi = t2.toggle("Iekļaut arī kailcirtei neatbilstošos", key="karte_visi",
-                         help="Ieslēgts: viss, ko iezīmē kartē, nonāk aprēķinā (neatbilstošie atzīmēti ar ⚠). "
-                              "Izslēgts: jaunaudzes u.c. kailcirtei neatbilstoši nogabali netiek iekļauti.")
-        s = salidzinat(inv, objekti, esosie, tikai_atzimetie=tikai, nogabalu_robezas=nog_robezas,
-                       ieklaut_neatbilstosos=visi, nt=nt, **aprekina_param)
-        uz = "inventarizāciju" if ir_pdf else "reģistra platībām"
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Cirsmas platība", f"{sum(uzmerits.values()):.2f} ha")
-        m2.metric("Cērtamais apjoms", f"{s.pec.kopejais_m3:,.0f} m³",
-                  f"{s.pec.kopejais_m3 - s.pirms.kopejais_m3:+,.0f} m³ pret {uz}")
-        m3.metric("Max iegādes summa", f"{s.pec.max_iegades_summa:,.0f} EUR",
-                  f"{s.pec.max_iegades_summa - s.pirms.max_iegades_summa:+,.0f} EUR")
-        m4.metric("Cena", f"{s.pec.cena_eur_m3:.2f} EUR/m³", f"{s.pec.cena_eur_m3 - s.pirms.cena_eur_m3:+.2f}")
-        tab = pd.DataFrame(s.rindas)
-        tab["Uzmērīts kartē ha"] = [f"{x:.2f}" if x is not None else "—" for x in tab["Uzmērīts kartē ha"]]
-        st.dataframe(tab, hide_index=True, use_container_width=True,
-                     column_config={"Platība inventarizācijā ha": st.column_config.NumberColumn(format="%.2f"),
-                                    "Piezīme": st.column_config.TextColumn(width="large")})
-        if s.pec.pa_sugam_m3:
-            st.caption("Apjoms pa sugām: " + " · ".join(
-                f"{SUGU_NOSAUKUMI.get(k, k)} {v:,.0f} m³" for k, v in s.pec.pa_sugam_m3.items()))
-        st.caption("Cenas un izdevumi — no Cenrāža (kā Meža inventarizācijas sadaļā). Kailcirte: krāja "
-                   "m³/ha × uzmērītā platība; kopšana/izlases: izcērtamais šķērslaukums × veidaugstums × "
-                   "platība. Laukuma statuss kartē nosaka cirtes veidu.")
+        vecums = (datetime.now(timezone.utc) - datetime.fromisoformat(sinh["pedeja_parbaude"])).total_seconds()
+        if sinh.get("kluda"):
+            rindas_.append(f":material/warning: Mapes sinhronizācija ({sinh.get('dators')}): {sinh['kluda']}")
+        elif vecums > 600:
+            rindas_.append(f":material/warning: Mapes sinhronizācija nav aktīva kopš {_laiks(sinh['pedeja_parbaude'])} "
+                           f"({sinh.get('dators')}) — akti gaida datubāzē.")
+        else:
+            rindas_.append(f"Saglabājot Excel akts automātiski nonāk mapē **{sinh.get('mape')}**.")
+    return "  \n".join(rindas_)
 
-        jaunie = labojumi_no_kartes(inv, objekti, esosie, tikai, nog_robezas, visi)
-        v_pec = novertet_ar_labojumiem(inv.nogabali, jaunie, nt)
-        # Momentuzņēmums kalkulatoram ("Aprēķins no kartes" Meža inventarizācijas sadaļā)
-        zimejums = json.dumps([[o["geometry"], o["statuss"], o.get("nogabals")] for o in objekti],
-                              sort_keys=True) + str(tikai) + str(visi) + (inv.zemes_vieniba or "") + str(ir_pdf)
-        ss.karte_aprekins = {
-            "id": "karte_" + hashlib.sha1(zimejums.encode()).hexdigest()[:12],
-            "inv": inv, "labojumi": jaunie, "uzmerits": dict(uzmerits),
-            "objekti": list(objekti), "kadastrs": inv.zemes_vieniba or aktiva_zv,
-            "robezas": nog_robezas,
-            "apraksts": f"Zemes vienība {inv.zemes_vieniba or aktiva_zv or '—'} · dati: "
-                        + (f"PDF {ss.inv_pdf['nosaukums']}" if ir_pdf else "Meža valsts reģistrs"),
-        }
 
-        def _uz_kalkulatoru() -> None:
-            ss.mezs_uz_karti = True
+if objekti or ss.karte_zv:
+    ielad = ss.get("pv_ielad_karte")
+    zv_platiba = sum((z.get("platiba_ha") or z.get("platiba_graf_ha") or 0) for z in ss.karte_zv) or None
+    auto_ierobezojumi = "; ".join(dict.fromkeys(
+        p.removeprefix("⚠ ").split(" — ")[0] for ps in (aprekins.piezimes.values() if aprekins else [])
+        for p in ps if ("aizsargjosla" in p.lower() or "apgrūtinājums" in p.lower())))
+    for k_, v_ in (("akts_nosaukums", (ielad or {}).get("nosaukums", "")), ("akts_novads", ""),
+                   ("akts_pagasts", ""), ("akts_pievesana", ""), ("akts_komentari", ""),
+                   ("akts_ierobezojumi", "")):
+        ss.setdefault(k_, v_)
+    ss.setdefault("akts_ipasums_eur", None)
+    ss.setdefault("akts_cirsma_eur", None)
+    ss.setdefault("akts_attalums", None)
 
-        if st.button(":material/calculate: Atvērt kalkulatorā (cenas, sortimenti, atskaites)", type="primary",
-                     on_click=_uz_kalkulatoru, use_container_width=True):
-            st.switch_page("views/mezs.py")
-        p1, p2 = st.columns(2)
-        xlsx = os.path.join(tempfile.gettempdir(),
-                            f"karte_{hashlib.sha1(json.dumps(uz_geojson(objekti, False)).encode()).hexdigest()[:10]}.xlsx")
-        excel_atskaite(xlsx, inv, v_pec, s.pec)
-        with open(xlsx, "rb") as f:
-            p1.download_button(":material/download: Excel atskaite ar kartes platībām", f.read(),
-                               file_name=f"cirsma_{inv.zemes_vieniba or 'karte'}.xlsx", use_container_width=True)
-        if ir_pdf and p2.button(":material/arrow_forward: Pārnest uz Meža inventarizāciju", use_container_width=True,
-                                help="Kartes platības kļūst par labojumiem nogabalu tabulā (var atiestatīt)."):
-            ss.faila_id = pdf_id
-            ss.labojumi = jaunie
-            ss.tabulas_versija = ss.get("tabulas_versija", 0) + 1
-            st.switch_page("views/mezs.py")
+    st.subheader(":material/description: Provizoriskais akts un saglabāšana")
+    with st.container(border=True):
+        a1, a2, a3, a4 = st.columns([2, 1.3, 1.3, 1.1])
+        a1.text_input("Nosaukums", key="akts_nosaukums", placeholder="piem., Lejas Ozoli")
+        a2.text_input("Novads", key="akts_novads", placeholder="piem., Cēsu")
+        a3.text_input("Pagasts", key="akts_pagasts", placeholder="piem., Dzērbenes")
+        a4.text_input("Kad. apz.", value=aktiva_zv or "—", disabled=True,
+                      help=f"Kopējā platība aktā: {fmt(zv_platiba, 2)} ha (zemes vienības kadastrā)")
+        max_summa = aprekins.fin.max_iegades_summa if (aprekins and aprekins.fin.apjomi) else None
+        b1_, b2_, b3_ = st.columns([1, 1, 1])
+        b1_.number_input("Cirsmas vērtība, €", key="akts_cirsma_eur", min_value=0.0, step=100.0, format="%.0f",
+                         placeholder=f"{fmt(max_summa, 0)} (aprēķins)" if max_summa is not None else "aprēķins",
+                         help="Tukšs — max iegādes summa no gala atskaites.")
+        b2_.number_input("Īpašuma vērtība, €", key="akts_ipasums_eur", min_value=0.0, step=100.0, format="%.0f",
+                         placeholder="nav aprēķināta")
+        b3_.number_input("Pievešanas attālums, m", key="akts_attalums", min_value=0.0, step=10.0, format="%.0f")
+        c1_, c2_, c3_ = st.columns(3)
+        c1_.text_area("Pievešanas apstākļi", key="akts_pievesana", height=90)
+        c2_.text_area("Komentāri", key="akts_komentari", height=90)
+        c3_.text_area("Ierobežojumi / ĪADT / Liegumi", key="akts_ierobezojumi", height=90,
+                      placeholder=auto_ierobezojumi or "",
+                      help="Tukšs — aktā tiek ierakstīti atrastie apgrūtinājumi (no PDF / VMD datiem), ja tādi ir.")
+
+        def _akta_dati() -> AktaDati:
+            return AktaDati(
+                nosaukums=ss.akts_nosaukums.strip(), kadastrs=aktiva_zv or "", novads=ss.akts_novads.strip(),
+                pagasts=ss.akts_pagasts.strip(), kopeja_platiba=zv_platiba,
+                cirsmas_vertiba=ss.akts_cirsma_eur if ss.akts_cirsma_eur is not None else max_summa,
+                ipasuma_vertiba=ss.akts_ipasums_eur, pievesana=ss.akts_pievesana.strip(),
+                attalums_m=ss.akts_attalums, komentari=ss.akts_komentari.strip(),
+                ierobezojumi=ss.akts_ierobezojumi.strip() or auto_ierobezojumi, autors=lietotajs())
+
+        akta_tabula = tabula if cirsmu_rindas else []
+        akta_piezimes = [f"{nr} — {p}" for nr, p in (piezimes_visas if cirsmu_rindas else [])]
+        mzp_ievade = json.dumps({"o": [o for o in objekti if ir_laukums(o)], "r": nog_robezas,
+                                 "z": [z["geometry"] for z in ss.karte_zv]}, sort_keys=True, ensure_ascii=False)
+
+        # Lejupielādes izsauc vēlāk ārpus skripta (st.session_state tur nav pieejams) —
+        # tāpēc visas vērtības tiek paņemtas tagad.
+        akta_dati_tagad = _akta_dati()
+
+        def _akta_excel(ad: AktaDati = akta_dati_tagad) -> bytes:
+            """Excel akts (1. lapa ar MZP attēlu, 2. — gala atskaite). Izsauc tikai, kad vajag."""
+            return provizoriskais_akts(ad, akta_tabula, pa_veidiem, aprekins.fin,
+                                       mzp_png=mzp_png_kesots(mzp_ievade), piezimes=akta_piezimes)
+
+        def _kartes_dati() -> dict:
+            return {
+                "versija": 2, "objekti": [dict(o) for o in ss.karte_objekti],
+                "kadastri": [z["kadastrs"] for z in ss.karte_zv], "kadastrs": aktiva_zv,
+                "skats": ss.get("karte_skats"), "rindu_labojumi": dict(ss.karte_rindu_lab),
+                "akts": {k_: ss.get(k_) for k_ in AKTA_LAUKI}, "cenradis": cenradis.uz_json(),
+                "pdf_nosaukums": ss.inv_pdf["nosaukums"] if ss.get("inv_pdf") else None,
+                "piezimes": ss.akts_komentari,
+            }
+
+        g = glabatuve()
+        akts_nos = faila_nosaukums(akta_dati_tagad)
+
+        def _saglabat(jauns: bool) -> None:
+            with st.spinner("Saglabā un sagatavo Excel aktu…"):
+                ad = _akta_dati()
+                kops = {"objekti": len(objekti), "platiba_ha": round(platiba_kopa, 2),
+                        "zemes_vieniba": aktiva_zv, "datu_avots": "karte",
+                        "nogabali": len(cirsmu_rindas)}
+                if aprekins and aprekins.fin.apjomi:
+                    kops.update(m3=aprekins.fin.kopejais_m3, max_summa=aprekins.fin.max_iegades_summa,
+                                cena_eur_m3=aprekins.fin.cena_eur_m3)
+                nosaukums = " · ".join(x for x in (ad.nosaukums, aktiva_zv) if x) or "Karte"
+                id_ = g.saglabat_priekvertejumu(
+                    kadastrs=aktiva_zv, nosaukums=nosaukums, avots="karte", dati=_kartes_dati(),
+                    kopsavilkums=kops, autors=lietotajs(),
+                    pdf=ss.inv_pdf["baiti"] if (ss.get("inv_pdf") and inv is inv_pdf) else None,
+                    pdf_nosaukums=ss.inv_pdf["nosaukums"] if (ss.get("inv_pdf") and inv is inv_pdf) else None,
+                    id_=None if (jauns or not ielad) else ielad["id"])
+                ss.pv_ielad_karte = {"id": id_, "nosaukums": nosaukums, "piezimes": ss.akts_komentari}
+                try:
+                    ss.karte_pedejais_eksports = g.pievienot_eksportu(faila_nosaukums(ad), _akta_excel(ad),
+                                                                      lietotajs(), id_)
+                except Exception as e:  # noqa: BLE001 — darbs saglabāts arī bez Excel
+                    st.error(f"Darbs saglabāts, bet Excel aktu neizdevās sagatavot: {e}")
+            st.toast(f"Saglabāts: {nosaukums}", icon=":material/save:")
+
+        s1, s2, s3, s4 = st.columns([1.3, 1.3, 1, 1])
+        if s1.button(":material/save: " + ("Saglabāt izmaiņas" if ielad else "Saglabāt"), type="primary",
+                     use_container_width=True, disabled=g is None or not cirsmu_rindas,
+                     help="Saglabā darbu (lapa Saglabātie) un Excel aktu nosūta uz tīkla mapi."):
+            _saglabat(jauns=False)
+        s2.download_button(":material/download: Excel akts", _akta_excel, file_name=akts_nos,
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           use_container_width=True, disabled=not cirsmu_rindas, on_click="ignore",
+                           help=f"{akts_nos} — 1. lapa: provizoriskais akts ar MZP, 2. lapa: gala atskaite.")
+
+        pdf_param = dict(nosaukums=akta_dati_tagad.nosaukums or (aktiva_zv or ""), autors=lietotajs(),
+                         objekti=[o for o in objekti if ir_laukums(o)], robezas=nog_robezas,
+                         piezimes=akta_dati_tagad.komentari)
+
+        def _pdf() -> bytes:
+            return priekvertejuma_pdf(aprekins.inv, aprekins.vertejumu_saraksts, aprekins.fin, **pdf_param)
+
+        s3.download_button(":material/picture_as_pdf: PDF", _pdf, file_name=f"priekvertejums_{aktiva_zv or 'karte'}.pdf",
+                           mime="application/pdf", use_container_width=True, on_click="ignore",
+                           disabled=not (aprekins and aprekins.fin.apjomi))
+        with s4.popover(":material/more_horiz: Vairāk", use_container_width=True):
+            if ielad:
+                st.button(":material/library_add: Saglabāt kā jaunu", use_container_width=True,
+                          disabled=g is None or not cirsmu_rindas, on_click=_saglabat, args=(True,))
+                if st.button(":material/close: Aizvērt saglabāto", use_container_width=True,
+                             help="Turpmāk saglabāt kā jaunu darbu"):
+                    ss.pop("pv_ielad_karte", None)
+                    st.rerun()
+            st.download_button(":material/download: Figūras KML", uz_kml(objekti), file_name="cirsmas.kml",
+                               mime="application/vnd.google-earth.kml+xml", use_container_width=True,
+                               disabled=not objekti, on_click="ignore")
+            st.download_button(":material/download: Figūras GeoJSON",
+                               json.dumps(uz_geojson(objekti), ensure_ascii=False, indent=1),
+                               file_name="cirsmas.geojson", mime="application/geo+json",
+                               use_container_width=True, disabled=not objekti, on_click="ignore")
+        st.caption(_mapes_statuss(g))
 
 st.divider()
 st.caption("Kartes dati: LVM GEO brīvpieejas WMS (ortofoto, LiDAR veģetācijas augstums — LĢIA; "
-           "mežaudžu plāns — VMD; kadastrs — VZD); zemes vienību robežas — VZD INSPIRE WFS (CC BY 4.0); "
-           "nogabalu robežas un dati — VMD Meža valsts reģistra atvērtie dati (CC0). Platības rēķinātas LKS-92 / TM (EPSG:3059).")
+           "mežaudžu plāns — VMD); zemes vienību robežas — VZD INSPIRE WFS (CC BY 4.0); nogabalu robežas "
+           "un dati — VMD Meža valsts reģistra atvērtie dati (CC0). Platības rēķinātas LKS-92 / TM (EPSG:3059).")

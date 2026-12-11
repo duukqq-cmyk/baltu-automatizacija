@@ -1,7 +1,6 @@
 """Modulis: meža inventarizācijas analīze (cirsmas vērtības aprēķins)."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import os
 import tempfile
@@ -11,7 +10,7 @@ import streamlit as st
 
 from cirsma.parser import parse_inventory_pdf
 from cirsma.labojumi import (
-    BONITATES, Labojums, labojumu_izmainas, nogabala_atslega, novertet_ar_labojumiem,
+    BONITATES, Labojums, formulas_kluda, labojumu_izmainas, nogabala_atslega, novertet_ar_labojumiem,
 )
 from cirsma.cirtes import CIRTES_NOSAUKUMI, NOSAUKUMS_UZ_VEIDU
 from cirsma.sortiment import aprekinat, vertejuma_apjoms
@@ -19,6 +18,7 @@ from cirsma.report import (
     cirsmas_rindas, teksta_atskaite, excel_atskaite, nog_nosaukums, atrast_apjomu,
 )
 from cirsma.formula import SUGU_NOSAUKUMI
+from karte.cirsmas import MEZA_TIPI, meza_tipa_nosaukums
 from cirsma import priekvertejums as pv
 from cirsma.pdf_atskaite import priekvertejuma_pdf
 from views.kopigi import aktivais_cenradis, cenradis_statuss_sanjosla, glabatuve, lietotajs
@@ -40,13 +40,18 @@ def _saglabat_pdf(pdf_baiti: bytes) -> str:
 _KOLONNA_LAUKS = {
     "Platība ha": "platiba_ha", "Krāja m³/ha": "kraja_m3_ha", "Bonitāte": "bonitate",
     "Vecums": "vecums", "Cirtes veids": "cirtes_veids", "Apjoms m³": "apjoms_m3",
+    "Formula": "formula", "Meža tips": "meza_tips", "Augst. m": "vid_augstums", "Caurm. cm": "vid_caurmers",
+    "G m²/ha": "skerslaukums",
 }
+# Labojot šos laukus, apjoms jāpārrēķina (manuāli ievadītais apjoms vairs neder)
+_APJOMU_MAINA = {"platiba_ha", "kraja_m3_ha", "formula", "vid_augstums", "skerslaukums"}
 
 
-def _saglabat_labojumus(redaktora_atslega: str, atslegas: list[str]) -> None:
+def _saglabat_labojumus(redaktora_atslega: str, atslegas: list[str], sakuma: list[dict]) -> None:
     """data_editor izmaiņas -> Labojums sesijā; pēc tam tabula tiek uzzīmēta no jauna."""
     izmainas = st.session_state[redaktora_atslega].get("edited_rows", {})
     labojumi = st.session_state.labojumi
+    kludas = []
     for rinda, kolonnas in izmainas.items():
         atsl = atslegas[int(rinda)]
         lab = labojumi.setdefault(atsl, Labojums())
@@ -54,76 +59,54 @@ def _saglabat_labojumus(redaktora_atslega: str, atslegas: list[str]) -> None:
             lauks = _KOLONNA_LAUKS.get(kolonna)
             if lauks is None:
                 continue
-            if isinstance(vertiba, float) and vertiba != vertiba:  # NaN = dzēsta šūna
+            if (isinstance(vertiba, float) and vertiba != vertiba) or vertiba == "":  # dzēsta šūna
                 vertiba = None
             if lauks == "cirtes_veids":
                 vertiba = NOSAUKUMS_UZ_VEIDU.get(vertiba) if vertiba else None  # None -> automātiski
                 lab.kailcirte = None
+            elif lauks == "formula" and vertiba is not None:
+                vertiba = " ".join(str(vertiba).split())
+                kl = formulas_kluda(vertiba)
+                if kl:
+                    kludas.append(f"Formula «{vertiba}» netika pieņemta: {kl}. Piemērs: 5B5E vai 6P3E1B80.")
+                    continue
+                if vertiba == sakuma[int(rinda)].get("Formula"):
+                    vertiba = None
             setattr(lab, lauks, vertiba)  # None -> atpakaļ uz PDF vērtību
-            if lauks in ("platiba_ha", "kraja_m3_ha"):
-                lab.apjoms_m3 = None  # apjoms jāpārrēķina no jaunās platības/krājas
+            if lauks in _APJOMU_MAINA:
+                lab.apjoms_m3 = None  # apjoms jāpārrēķina
         if lab.tukss():
             labojumi.pop(atsl, None)
+    st.session_state.mezs_kludas = kludas
     st.session_state.tabulas_versija += 1
 
 
 st.title(":material/forest: Cirsmas vērtības aprēķins")
-from views.ikonas import AVOTS_KARTE, AVOTS_NOVERTEJUMS, AVOTS_PDF  # noqa: E402
-if st.session_state.pop("mezs_uz_karti", False):
-    st.session_state.mezs_avots = AVOTS_KARTE
-st.session_state.setdefault("mezs_avots", AVOTS_PDF)
-avots = st.segmented_control("Datu avots", [AVOTS_PDF, AVOTS_KARTE, AVOTS_NOVERTEJUMS],
+from views.ikonas import AVOTS_NOVERTEJUMS, AVOTS_PDF  # noqa: E402
+if st.session_state.get("mezs_avots") not in (AVOTS_PDF, AVOTS_NOVERTEJUMS):
+    st.session_state.mezs_avots = AVOTS_PDF
+avots = st.segmented_control("Datu avots", [AVOTS_PDF, AVOTS_NOVERTEJUMS],
                              key="mezs_avots", label_visibility="collapsed") or AVOTS_PDF
 if avots == AVOTS_NOVERTEJUMS:
     # Atsevišķs summu kalkulators — sānjoslas cenas un inventarizācijas aprēķins te nav vajadzīgi
     from views.novertejums import render as _novertejums_render
     _novertejums_render()
     st.stop()
-if avots == AVOTS_PDF:
-    st.caption(
-        "Augšupielādē nogabalu raksturojošo rādītāju PDF (VMD vai gabali.lv — formātu atpazīst "
-        "automātiski). Sistēma katram nogabalam nosaka cirtes veidu — kailcirte (platība pēc meža tipa: "
-        "sausieņos ≤ 5 ha, citur ≤ 2 ha), kopšanas cirte (pēc šķērslaukuma) vai necirst; izlases cirti "
-        "izvēlies kolonnā **Cirtes veids**. Aprēķina apjomu, sortimentus, iegādes summu un atzīmē riskus."
-    )
-else:
-    st.caption(
-        "Aprēķins pēc kartē uzmērītās cirsmas: nogabalu dati no Meža valsts reģistra (vai PDF), "
-        "platības — no kartes. Cenas un izdevumus maini sānjoslā; nogabalu tabulā vari vēl labot vērtības."
-    )
+st.caption(
+    "Augšupielādē nogabalu raksturojošo rādītāju PDF (VMD vai gabali.lv — formātu atpazīst "
+    "automātiski). Sistēma katram nogabalam nosaka cirtes veidu — kailcirte vai kailcirte pēc caurmēra "
+    "(platība pēc meža tipa: sausieņos ≤ 5 ha, citur ≤ 2 ha), kopšanas cirte (pēc šķērslaukuma) vai necirst. "
+    "Tabulā vari labot formulu, augstumu, caurmēru, šķērslaukumu, meža tipu un izvēlēties jebkuru cirtes "
+    "veidu (arī izlases cirti un apaugumu) — viss pārrēķinās uzreiz."
+)
 
 # --- Cenrādis (kopīgs visām sadaļām; maina lapā "Cenrādis") -------------------
 cenradis = aktivais_cenradis()
 cenradis_statuss_sanjosla()
 
-# --- Dati: no kartes ----------------------------------------------------------
-if avots == AVOTS_KARTE:
-    ka = st.session_state.get("karte_aprekins")
-    if not ka or not ka.get("uzmerits"):
-        st.info("Kartē vēl nav uzmērītas cirsmas. Atrodi zemes vienību pēc kadastra, uzzīmē vai "
-                "pārzīmē cirsmu — tad aprēķins parādīsies šeit.")
-        if st.button(":material/map: Atvērt karti", type="primary"):
-            st.switch_page("views/karte.py")
-        st.stop()
-    inv = ka["inv"]
-    cels = os.path.join(tempfile.gettempdir(), f"karte_{ka['id']}.pdf")
-    st.caption(f":material/map: {ka['apraksts']} · uzmērīts kartē: " + ", ".join(
-        f"{k} — {v:.2f} ha" for k, v in ka["uzmerits"].items()))
-    faila_id = ka["id"]
-    if st.session_state.get("faila_id") != faila_id:
-        # Jauni kartes mērījumi -> labojumi no kartes (tabulā tos var labot tālāk)
-        st.session_state.faila_id = faila_id
-        st.session_state.pop("priekvertejums", None)
-        if st.session_state.get("priekvertejums_gaida"):   # atvērts no Saglabātie caur karti
-            st.session_state.priekvertejums = st.session_state.pop("priekvertejums_gaida")
-        st.session_state.labojumi = copy.deepcopy(ka["labojumi"])
-        st.session_state.tabulas_versija = st.session_state.get("tabulas_versija", 0) + 1
-
 # --- PDF augšupielāde ------------------------------------------------------
-fails = st.file_uploader("Meža inventarizācijas PDF", type="pdf") if avots == AVOTS_PDF else None
-if avots == AVOTS_KARTE:
-    pass
-elif fails:
+fails = st.file_uploader("Meža inventarizācijas PDF", type="pdf")
+if fails:
     # Kopīgs ar Kartes sadaļu — tur var piesaistīt kartes laukumus šī PDF nogabaliem
     st.session_state.inv_pdf = {"baiti": fails.getvalue(), "nosaukums": fails.name}
 elif st.session_state.get("inv_pdf"):
@@ -132,29 +115,26 @@ else:
     st.info(":material/upload: Augšupielādē PDF failu, lai sāktu (paraugs: `dati/Nogabalu_raksturojosie_raditaji_64560020029.pdf`).")
     st.stop()
 
-if avots == AVOTS_PDF:
-    pdf_baiti = st.session_state.inv_pdf["baiti"]
-    cels = _saglabat_pdf(pdf_baiti)
+pdf_baiti = st.session_state.inv_pdf["baiti"]
+cels = _saglabat_pdf(pdf_baiti)
+try:
+    inv = _nolasit(pdf_baiti)
+except Exception as e:  # noqa: BLE001
+    st.error(f"Neizdevās apstrādāt failu: {e}")
+    st.stop()
 
-    try:
-        inv = _nolasit(pdf_baiti)
-    except Exception as e:  # noqa: BLE001
-        st.error(f"Neizdevās apstrādāt failu: {e}")
-        st.stop()
-
-    # Labojumi dzīvo sesijā; jauns fails -> labojumi no jauna
-    faila_id = hashlib.sha1(pdf_baiti).hexdigest()
-    if st.session_state.get("faila_id") != faila_id:
-        st.session_state.faila_id = faila_id
-        st.session_state.labojumi = {}
-        st.session_state.tabulas_versija = 0
-        st.session_state.pop("priekvertejums", None)
+# Labojumi dzīvo sesijā; jauns fails -> labojumi no jauna
+faila_id = hashlib.sha1(pdf_baiti).hexdigest()
+if st.session_state.get("faila_id") != faila_id:
+    st.session_state.faila_id = faila_id
+    st.session_state.labojumi = {}
+    st.session_state.tabulas_versija = 0
+    st.session_state.pop("priekvertejums", None)
 labojumi: dict[str, Labojums] = st.session_state.labojumi
 
 try:
     vertejumi = novertet_ar_labojumiem(inv.nogabali, labojumi, cenradis.noteikumi)
-    fin = aprekinat(vertejumi, matricas=cenradis.matricas, izdevumi_pa_veidiem=cenradis.izdevumi,
-                    pelnas_rezerve=cenradis.pelnas_rezerve)
+    fin = aprekinat(vertejumi, **cenradis.aprekina_parametri())
     pelna = cenradis.pelnas_rezerve
 except Exception as e:  # noqa: BLE001
     st.error(f"Neizdevās aprēķināt: {e}")
@@ -195,16 +175,17 @@ for v in vertejumi:
     karogi = "".join(z for z in ("✎", "⚠", "ℹ") if any(b.startswith(z) for b in v.bridinajumi))
     rinda = {
         "Nog.": nog_nosaukums(inv, n).removesuffix(".nog"),
+        "Cirtes veids": v.cirtes_nosaukums,
         "Platība ha": n.platiba_ha,
-        "Krāja m³/ha": n.kraja_m3_ha,
+        "Meža tips": meza_tipa_nosaukums(n.meza_tips),
         "Formula": n.formula,
+        "Augst. m": n.vid_augstums,
+        "Caurm. cm": n.vid_caurmers,
+        "G m²/ha": n.skerslaukums,
+        "Krāja m³/ha": n.kraja_m3_ha,
         "Bonitāte": n.bonitate,
         "Vecums": n.vecums,
-        "Meža tips": n.meza_tips,
-        "Augst. m": n.vid_augstums,
-        "G m²/ha": n.skerslaukums,
         "Valdošā suga": SUGU_NOSAUKUMI.get(v.valdosa_suga, v.valdosa_suga),
-        "Cirtes veids": v.cirtes_nosaukums,
         "Cērt. ha": v.cirsmas_platiba or None,
         "Apjoms m³": apjoms,
         "Karogi": karogi,
@@ -217,18 +198,27 @@ for v in vertejumi:
 
 redaktora_atslega = f"nogabali_{faila_id[:8]}_{st.session_state.tabulas_versija}"
 tabula = pd.DataFrame(rindas)
-for kol in ("Augst. m", "G m²/ha", "Cērt. ha", "Krāja m³/ha", "Vecums"):
+for kol in ("Augst. m", "Caurm. cm", "G m²/ha", "Cērt. ha", "Krāja m³/ha", "Vecums"):
     tabula[kol] = pd.to_numeric(tabula[kol], errors="coerce")
 st.data_editor(
     tabula,
     key=redaktora_atslega,
     on_change=_saglabat_labojumus,
-    args=(redaktora_atslega, atslegas),
+    args=(redaktora_atslega, atslegas, rindas),
     hide_index=True,
     use_container_width=True,
-    disabled=["Nog.", "Formula", "Meža tips", "Augst. m", "G m²/ha", "Valdošā suga", "Cērt. ha",
-              "Karogi", "Info no PDF", "Pamatojums"],
+    disabled=["Nog.", "Valdošā suga", "Cērt. ha", "Karogi", "Info no PDF", "Pamatojums"],
     column_config={
+        "Meža tips": st.column_config.SelectboxColumn(
+            options=MEZA_TIPI, help="Nosaka max kailcirtes platību. Notīri šūnu, lai atjaunotu PDF vērtību."),
+        "Formula": st.column_config.TextColumn(
+            help="Mežaudzes formula, piem., 5B5E (koeficientu summa 10) — nosaka apjoma sadalījumu pa sugām. "
+                 "Notīri šūnu, lai atjaunotu PDF vērtību."),
+        "Augst. m": st.column_config.NumberColumn(
+            min_value=0, max_value=50, step=1, format="%d",
+            help="Vidējais augstums. Mainot, krāja = G × veidaugstums(H) (ja krāja nav ievadīta pati)."),
+        "Caurm. cm": st.column_config.NumberColumn(
+            min_value=0, max_value=120, step=1, format="%d", help="Vidējais caurmērs (kailcirtes kritērijs)."),
         "Platība ha": st.column_config.NumberColumn(
             min_value=0.0, step=0.01, format="%.2f",
             help="Mainot pārrēķinās apjoms. Notīri šūnu, lai atjaunotu PDF vērtību."),
@@ -243,11 +233,13 @@ st.data_editor(
             help="Mainot pārvērtē kailcirtes atbilstību. Notīri šūnu, lai atjaunotu PDF vērtību."),
         "Cirtes veids": st.column_config.SelectboxColumn(
             options=list(CIRTES_NOSAUKUMI.values()),
-            help="Sistēma izvēlas automātiski (kailcirte → kopšana → necirst). Izlases cirti izvēlies "
-                 "manuāli. Notīri šūnu, lai atgrieztos pie automātiskā lēmuma."),
+            help="Sistēma izvēlas automātiski (kailcirte / kailcirte pēc caurmēra → kopšana → necirst). "
+                 "Izlases cirti un apaugumu izvēlies manuāli. Notīri šūnu, lai atgrieztos pie automātiskā lēmuma."),
         "Cērt. ha": st.column_config.NumberColumn(
             format="%.2f", help="Faktiski cērtamā platība — kailcirtei bez atdalošajām joslām"),
-        "G m²/ha": st.column_config.NumberColumn(format="%.0f", help="Šķērslaukums"),
+        "G m²/ha": st.column_config.NumberColumn(
+            min_value=0.0, max_value=80.0, step=0.1, format="%.1f",
+            help="Šķērslaukums. Mainot, krāja = G × veidaugstums(H); kopšanai/izlasei — izcērtamais G."),
         "Apjoms m³": st.column_config.NumberColumn(
             min_value=0.0, step=0.01, format="%.2f",
             help="Manuāli ievadīts apjoms aizstāj aprēķināto. Notīri šūnu, lai atjaunotu aprēķināto."),
@@ -258,6 +250,9 @@ st.data_editor(
     },
 )
 
+for kl in st.session_state.pop("mezs_kludas", None) or []:
+    st.error(kl)
+
 if labojumi:
     l1, l2 = st.columns([3, 1])
     izmainas = labojumu_izmainas(inv.nogabali, labojumi, cenradis.noteikumi)
@@ -267,10 +262,8 @@ if labojumi:
     )
     l1.info(f"✎ Manuāli laboti {len(izmainas)} nogabali — aprēķins un atskaites ņem vērā labojumus."
             + (f"\n\n{atsifrejums}" if atsifrejums else ""))
-    if l2.button(":material/undo: Atiestatīt visus labojumus" if avots == AVOTS_PDF else ":material/undo: Atjaunot kartes mērījumus",
-                 use_container_width=True):
-        st.session_state.labojumi = (copy.deepcopy(st.session_state.karte_aprekins["labojumi"])
-                                     if avots == AVOTS_KARTE else {})
+    if l2.button(":material/undo: Atiestatīt visus labojumus", use_container_width=True):
+        st.session_state.labojumi = {}
         st.session_state.tabulas_versija += 1
         st.rerun()
 
@@ -332,20 +325,16 @@ with st.expander("Gala atskaite", expanded=False):
 st.subheader(":material/save: Saglabāt priekšvērtējumu")
 ss = st.session_state
 ielad = ss.get("priekvertejums")          # {"id", "nosaukums", "piezimes"} — ja atvērts no saglabātajiem
-kad = (ss.get("karte_aprekins") or {}).get("kadastrs") if avots == AVOTS_KARTE else None
-kad = kad or inv.zemes_vieniba
+kad = inv.zemes_vieniba
 noklusetais = (ielad or {}).get("nosaukums") or " · ".join(
     x for x in (inv.ipasums, kad) if x) or "Priekšvērtējums"
 k1, k2 = st.columns([2, 3])
 nosaukums = k1.text_input("Nosaukums", value=noklusetais, key=f"pv_nos_{faila_id[:8]}")
 piezimes = k2.text_area("Piezīmes (nonāk PDF)", value=(ielad or {}).get("piezimes", ""), height=68,
                         key=f"pv_piez_{faila_id[:8]}")
-karte_dati = ss.get("karte_aprekins") if avots == AVOTS_KARTE else None
 try:
-    pdf_baiti_atsk = priekvertejuma_pdf(
-        inv, vertejumi, fin, nosaukums=nosaukums, autors=lietotajs(),
-        objekti=(karte_dati or {}).get("objekti"), robezas=(karte_dati or {}).get("robezas"),
-        piezimes=piezimes)
+    pdf_baiti_atsk = priekvertejuma_pdf(inv, vertejumi, fin, nosaukums=nosaukums, autors=lietotajs(),
+                                        piezimes=piezimes)
 except Exception as e:  # noqa: BLE001
     pdf_baiti_atsk = None
     st.warning(f"PDF atskaiti neizdevās izveidot: {e}")
@@ -355,11 +344,8 @@ kops = pv.kopsavilkums(inv, vertejumi, fin)
 
 
 def _saglabat(parrakstit: bool) -> None:
-    avota_pdf = ss.inv_pdf if ss.get("inv_pdf") and (avots == AVOTS_PDF or (
-        karte_dati and "PDF" in karte_dati.get("apraksts", ""))) else None
-    d = pv.dati(avots="karte" if avots == AVOTS_KARTE else "pdf", labojumi=labojumi,
-                cenradis_json=cenradis.uz_json(), objekti=(karte_dati or {}).get("objekti"),
-                kadastrs=kad, pdf_nosaukums=avota_pdf["nosaukums"] if avota_pdf else None,
+    avota_pdf = ss.inv_pdf if ss.get("inv_pdf") else None
+    d = pv.dati(avots="pdf", labojumi=labojumi, cenradis_json=cenradis.uz_json(), kadastrs=kad, pdf_nosaukums=avota_pdf["nosaukums"] if avota_pdf else None,
                 piezimes=piezimes, atskaite_pdf=pdf_baiti_atsk)
     id_ = g.saglabat_priekvertejumu(
         kadastrs=kad, nosaukums=nosaukums, avots=d["avots"], dati=d, kopsavilkums=kops,

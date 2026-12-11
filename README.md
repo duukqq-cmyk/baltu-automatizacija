@@ -40,12 +40,15 @@ PDF ──► parser.py ──► rules.py ──► sortiment.py ──► repo
 
 Sīkāk — [UZLABOJUMI.md](UZLABOJUMI.md).
 
-- **Cirtes veids katram nogabalam** (`cirsma/cirtes.py`, `cirsma/rules.py`): kailcirte (max 5 ha
-  sausieņos, 2 ha pārējos; lielāku sadala ar 0,5 ha atdalošo joslu) → kopšanas cirte (G − (Gmin+1) ≥ 4,
-  apjoms = izcērtamais G × veidaugstums × platība) → necirst. Izlases cirti (Gkrit+1) izvēlas manuāli.
+- **Cirtes veids katram nogabalam** (`cirsma/cirtes.py`, `cirsma/rules.py`): kailcirte vai
+  **kailcirte pēc caurmēra** (max 5 ha sausieņos, 2 ha pārējos; lielāku sadala ar 0,5 ha atdalošo
+  joslu) → kopšanas cirte (G − (Gmin+1) ≥ 4, apjoms = izcērtamais G × veidaugstums × platība) → necirst.
+  Izlases cirti (Gkrit+1) un **apaugumu** (cērt visu krāju) izvēlas manuāli.
   Baltalksnis — kailcirte no 25 g. vai 16 cm.
-- **Cenrādis** (`views/cenradis.py`, `cirsma/cenradis.py`): sortimentu matricas un izdevumi katram
-  cirtes veidam, peļņas rezerve, noteikumi, novērtējuma kartējums; saglabā datubāzē ar vēsturi.
+- **Cenrādis** (`views/cenradis.py`, `cirsma/cenradis.py`): viena cena katram sortimentam un viens
+  izdevumu komplekts (ciršana, pievešana, transports, peļņas rezerve) visiem cirtes veidiem; atšķiras
+  tikai sortimentu iznākums % — *galvenā cirte* (kailcirtes, izlases) un *kopšana* (kopšana, apaugums).
+  Noteikumi, novērtējuma kartējums; saglabā datubāzē ar vēsturi. Vecā formāta cenrāži migrē paši.
 - **Saglabātie** (`views/saglabatie.py`, `glabatuve.py`): priekšvērtējums (avota PDF, labojumi, kartes
   poligoni, cenas, rezultāts) — meklē pēc kadastra. Datubāze: `DATABASE_URL` (Postgres) vai SQLite
   `dati/baltu.db`.
@@ -56,12 +59,23 @@ Sīkāk — [UZLABOJUMI.md](UZLABOJUMI.md).
 
 ## 🧮 Cirsmas novērtējums (summu kalkulators)
 
-Trešais režīms lapā *Meža inventarizācija* (`views/novertejums.py`, loģika `cirsma/novertejums.py`).
-Ievelc vienu vai vairākus **CIRSMAS NOVĒRTĒJUMS** PDF → sistēma nolasa katru cirsmu un saskaita summas.
+Otrais režīms lapā *Meža inventarizācija* (`views/novertejums.py`, loģika `cirsma/novertejums.py`).
+Ievelc vienu vai vairākus **CIRSMAS NOVĒRTĒJUMS** — PDF, **skenētu PDF, foto (JPG/PNG/TIFF) vai Word**
+→ sistēma nolasa katru cirsmu un saskaita summas.
+
+**Skenēti dokumenti (OCR)** (`cirsma/ocr.py`): Tesseract (serverī `packages.txt` → `tesseract-ocr`),
+attēls tiek pagriezts, palielināts un binarizēts; katra tabulas rinda tiek pārbaudīta ar kontrolsummām
+(lietkoksne = Resnā+Vidējā+Tievā; krāja = lietkoksne + malka + atlikumi; kolonnu summa = Kopā), un
+nesalasīts cipars tiek atjaunots no tām (labojums redzams brīdinājumā). Sadaļā *Skenētie dokumenti —
+pārbaudi nolasīto* blakus attēlam var izlabot galveni (platība, nogabali, kvartāls) un sugu tabulu.
+Rokrakstu (piem., ar roku ierakstītu platību) OCR nenolasa droši — to pārbauda cilvēks.
 Formātu atpazīst automātiski: **Mežvērte** (viens nogabals, ar € vērtībām) vai **pārdodamās cirsmas**
 ("Pārdod. cirsmas nr.", daudz cirsmu vienā PDF pa lapām, cirsmā var būt vairāki nogabali, tikai m³). Pēc noklusējuma rāda **nogabalu skaitu un platību**;
-ar ⚙️ var ieslēgt vērtības (kopā / cirsmas / biomasas, €/ha, €/m³), krājas, sortimentus, koku skaitu
-un sadalījumu pa sugām. **Vērtība pēc sortimentiem**: uzmērītie kubi (Resnā/Vidējā/Tievā/P.malka/Malka)
+ar ⚙️ var ieslēgt vērtības (kopā / cirsmas / biomasas, €/ha, €/m³), krājas, sortimentus un koku skaitu.
+**Apjoms pa sugām** vienmēr redzams — visu ielādēto novērtējumu kubi saskaitīti katrai sugai (krāja,
+lietkoksne, malka, pārdošanai, daļa %, KOPĀ rinda); ar ⚙️ var pievienot koku skaitu un sortimentu
+grupas (resnā / vidējā / tievā, p. malka, atlikumi). Ja kādam novērtējumam sugu tabula nav nolasīta,
+lietotne to pasaka. **Vērtība pēc sortimentiem**: uzmērītie kubi (Resnā/Vidējā/Tievā/P.malka/Malka)
 → sortimenti × Cenrāža cenas − izdevumi − peļņas rezerve, salīdzinājums ar Mežvērtes vērtību. Brīdina par dublikātiem un nesakrītošām PDF kontrolsummām; CSV eksports.
 
 ## 📝 Līgumi — sagatavošana no formas
@@ -131,14 +145,17 @@ nogabals tiek apzīmēts kā `3.kv. 12.nog`.
 
 ## Manuāli labojumi nogabalu tabulā
 
-Web saskarnē nogabalu tabula ir rediģējama (abiem avotiem): **Platība, Krāja m³/ha, Bonitāte,
-Vecums, Kailcirte (ķeksis), Apjoms m³**. Pēc katra labojuma viss tiek pārrēķināts
-(`cirsma/labojumi.py`):
+Web saskarnē nogabalu tabula ir rediģējama (abiem avotiem): **Cirtes veids, Platība, Meža tips,
+Formula, Augstums, Caurmērs, Šķērslaukums G, Krāja m³/ha, Bonitāte, Vecums, Apjoms m³**. Pēc katra
+labojuma viss tiek pārrēķināts (`cirsma/labojumi.py`):
 
-- bonitāte / vecums → kailcirtes kritēriji tiek pārvērtēti no jauna;
+- formula (piem. `5B5E`) → sugu sadalījums pēc jaunās formulas; nederīga formula netiek pieņemta;
+- augstums vai G → krāja = G × veidaugstums(valdošā suga, H), ja krāja nav labota manuāli;
+- meža tips → mainās kailcirtes platības limits;
+- bonitāte / vecums / caurmērs → kailcirtes kritēriji tiek pārvērtēti no jauna;
 - platība / krāja → apjoms = krāja × platība (sugu proporcijas saglabājas);
 - apjoms → manuāli ievadītais aizstāj aprēķināto (sugu proporcijas saglabājas);
-- kailcirtes ķeksis → manuāls lēmums aizstāj sistēmas lēmumu (pamatojumā redzams arī sistēmas lēmums);
+- cirtes veids → manuāls lēmums aizstāj sistēmas lēmumu (pamatojumā redzams arī sistēmas lēmums);
 - dzēsta šūna → atjauno PDF vērtību; poga "Atiestatīt visus labojumus" atjauno visu.
 
 Labotie nogabali tiek atzīmēti ar ✎ tabulā, teksta un Excel atskaitē. Oriģinālie PDF dati netiek mainīti.
@@ -204,11 +221,25 @@ Demo režīms (`atskaites/demo.py`) ļauj sadaļu izmēģināt bez tokena.
 
 `views/karte.py`, loģika `karte/`:
 
-- **Slāņi** (`karte/slani.py`) — LVM GEO brīvpieejas WMS (Fees/AccessConstraints = NONE), EPSG:3857:
-  pamatkartes — ortofoto (jaunākais 7./8. cikls), infrasarkanais ortofoto, Sentinel-2 pēdējais
-  bezmākoņu attēls, topokarte 1:10 000, OSM; pārklājumi — LiDAR veģetācijas augstuma modelis
-  (arī izlīdzināts), VMD mežaudžu plāns (nogabali), kadastra karte, vējgāzes pēc 2026.08.22. vētras,
-  LVM meža ceļi/grāvji, augsnes, horizontāles.
+- **Slāņi** (`karte/slani.py`) — tikai trīs (LVM GEO brīvpieejas WMS): ortofoto (pamatne), VMD
+  nogabali un izlīdzinātie veģetācijas vainagi (LiDAR). Sānjoslā — slāņu ieslēgšana, caurspīdīgums
+  un nogabalu numuri.
+- **Cirsmu iezīmēšana** — klikšķis uz nogabala parāda VMD datus (ar pogu *Iezīmēt nogabalu*);
+  rīkjoslas pogā ieslēdzams **iezīmēšanas režīms**, kurā klikšķis uzreiz iezīmē visu nogabalu.
+  Figūras var zīmēt arī brīvi; rediģēšanas punkti un malu garumi redzami tikai izvēlētajai figūrai.
+  Krāsas: kailcirte — sarkana, kopšanas / izlases — zila, apaugums — pelēks.
+- **Zem kartes — tikai iezīmētie nogabali** (`karte/cirsmas.py`): figūra × nogabals = viena rinda
+  (Nr., cirtes veids, platība pēc kartes, meža tips, formula, H, D, G, m³/ha, apjoms). Viss rediģējams
+  un pārrēķinās uzreiz; cirtes veida maiņa pārkrāso figūru. Zem tabulas — **Gala atskaite** (platības un
+  apjomi pa cirtes veidiem, pa sugām, finanses, sortimenti).
+- **Provizoriskais akts (Excel)** (`cirsma/akts.py`, veidne `dati/veidnes/provizoriskais_akts.xlsx`):
+  1. lapa *Priekšvērtējums* aizpildīta no rezultātiem, MZP = ortofoto ar iezīmētajām cirsmām
+  (`karte/mzp.py`); 2. lapa *Gala atskaite* — apjomi pa sugām un cirtes veidiem, sortimenti, finanses.
+  Faila nosaukums `NĪ_<nosaukums>_<kadastrs>.xlsx`.
+- **Saglabāšana tīkla mapē** — poga *Saglabāt* saglabā darbu datubāzē un ieliek Excel aktu rindā
+  (tabula `eksporti`); `scripts/eksports_uz_mapi.py`, palaists uzņēmuma tīkla datorā, to ieraksta
+  `\\FS01-BALT\Group$\@DEPARTAMENTI\NĪ,cirsmas\Mežsaimniecība\Meza_fonds\!Attālinātā apsekošana`
+  (uzstādīšana — skripta sākumā). Lietotnē redzams, vai sinhronizācija strādā.
 - **Meklēšana pēc kadastra** (`karte/kadastrs.py`) — ievadi zemes vienības kadastra apzīmējumu
   (11 cipari, var vairākus): robeža no VZD "Kadastrālie zemes gabali (INSPIRE)" WFS (CC BY 4.0,
   atjauno reizi nedēļā) tiek iezīmēta kartē, karte pietuvinās un ieslēdzas VMD nogabalu slānis.
@@ -220,12 +251,11 @@ Demo režīms (`atskaites/demo.py`) ļauj sadaļu izmēģināt bez tokena.
   reizi ceturksnī lejupielādē reģistru (~650 MB) un publicē to Release `mvr-dati` kā mazus failus
   `mvr_XXXX.parquet` pa kadastra teritorijām; aplikācija ielādē tikai vajadzīgo. Ja repozitorijs ir
   privāts, Streamlit Secrets jābūt `MVR_GITHUB_TOKEN` (fine-grained tokens ar *Contents: Read-only*). Kartē nogabali
-  ir klikšķināmi (dati, kailcirtes atbilstība, uzmērītā platība); tabulā var atzīmēt nogabalus un
-  ar vienu pogu iezīmēt tos kā cirsmu. Ja ielādēts inventarizācijas PDF, aprēķinā izmanto PDF
-  datus, bet robežas — no reģistra.
-- **Automātiska sadale pa nogabaliem** (`karte/parrekins.py`) — kailcirtes laukums tiek sadalīts
-  pa nogabaliem pēc robežu pārklāšanās (LKS-92), sīkas malu pārklāšanās (< 0,01 ha vai < 2 %)
-  tiek atmestas; manuāla piesaiste nogabalam ir noteicošā. Apjoms un summa pārrēķinās uzreiz.
+  ir klikšķināmi (VMD dati, kailcirtes atbilstība). Ja ielādēts inventarizācijas PDF, aprēķinā
+  izmanto PDF datus, bet robežas — no reģistra.
+- **Automātiska sadale pa nogabaliem** (`karte/cirsmas.py`) — figūra tiek sadalīta pa nogabaliem pēc
+  robežu pārklāšanās (LKS-92); sīkas malu pārklāšanās (< 0,01 ha vai < 2 % nogabala un < 10 % figūras)
+  un daļa ārpus nogabaliem tiek pieskaitīta lielākajai daļai, lai kopējā platība = figūras platība.
 - **VZD piekļuve caur Latvijas serveri** — VZD datu servisi atbild tikai Latvijas IP adresēm
   (pārbaudīts no ~50 valstu serveriem). Uz Latvijas VPS (Nano IT, Rīga) ar
   `scripts/proxy_uzstadit.sh` tiek uzlikts Squid starpniekserveris ar paroli, kas laiž cauri tikai
@@ -235,14 +265,12 @@ Demo režīms (`atskaites/demo.py`) ļauj sadaļu izmēģināt bez tokena.
 - **Zīmēšana un mērījumi** — laukumi, līnijas, taisnstūri, punkti (Leaflet.draw, latviski), robežu
   labošana un dzēšana, ātrais mērīšanas rīks, GPS atrašanās vieta, pāreja uz WGS84 / LKS-92 koordinātām.
   Platības un garumi tiek rēķināti **LKS-92 / TM (EPSG:3059)**; pārklāšanās tiek atzīmēta.
-- **Imports / eksports** — KML (arī tīmekļa karšu zīmēšanas rīku `ExtendedData COLOR`) un GeoJSON;
+- **Imports / eksports** — KML (arī tīmekļa karšu zīmēšanas rīku `ExtendedData COLOR`), GeoJSON un
+  **SHP** (.zip vai .shp + .dbf + .shx + .prj; koordinātas pārveido no .prj, bez tā pieņem LKS-92);
   importēto krāsu nozīmi var piešķirt statusam ar vienu klikšķi. Eksports: KML, GeoJSON, Excel.
-- **Pārrēķins** (`karte/parrekins.py`) — kailcirtes laukumu piesaista inventarizācijas nogabalam;
-  nogabala platība = piesaistīto laukumu summa, apjoms = krāja × platība, un iegādes summa pārrēķinās
-  ar tiem pašiem moduļiem kā Meža inventarizācijas sadaļā. Rezultātu var lejupielādēt Excel atskaitē
-  vai pārnest kā labojumus uz Meža inventarizācijas sadaļu (tas pats PDF ir kopīgs abām sadaļām).
-- **Ierobežojumi (beta)** — objekti glabājas pārlūka sesijā (saglabāšanai — KML eksports); nogabalu
-  ģeometrija no WMS nav nolasāma, tāpēc laukums nogabalam tiek piesaistīts manuāli.
+- **Pārrēķins** (`karte/cirsmas.py`) — apjoms un iegādes summa pārrēķinās ar tiem pašiem moduļiem
+  kā Meža inventarizācijas sadaļā; platība ir figūras platība kartē (nogabals netiek sadalīts
+  automātiski — kailcirti virs limita sadali kartē ar atdalošo joslu, sistēma brīdina).
 
 ## 5. modulis: ✏️ Cirsmas skice
 
@@ -339,5 +367,4 @@ ietekmēti.
 - **LLM ekstrakcijas rezerves slānis**: ja PDF izkārtojums atšķiras no VMD
   standarta, Claude/GPT API ar strikti definētu JSON shēmu + kontrolsummu
   validāciju pret deterministiskajiem aprēķiniem.
-- **OCR** (Tesseract/Textract) skenētiem dokumentiem.
 - Vēsturisko aprēķinu datubāze un cenu matricas versiju pārvaldība.

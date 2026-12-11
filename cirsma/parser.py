@@ -100,6 +100,7 @@ class Nogabals:
     inventarizacija: str | None = None      # "Nogabala meža inventarizācija veikta 2026. gadā."
     labots: set[str] = field(default_factory=set)  # lietotāja manuāli labotie lauki
     kartes_dalas: list[float] | None = None  # kartē uzzīmēto kailciršu platības (ha) šajā nogabalā
+    nosaukums: str | None = None              # kartes cirsmai — numurs/nosaukums atskaitē
 
     @property
     def pdf_apraksts(self) -> list[str]:

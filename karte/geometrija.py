@@ -1,4 +1,4 @@
-"""Kartes objekti: imports (KML/GeoJSON), mērījumi LKS-92 un eksports.
+"""Kartes objekti: imports (KML/GeoJSON/SHP), mērījumi LKS-92 un eksports.
 
 Objekts ir vienkārša vārdnīca, lai to var glabāt `st.session_state` un nodot
 kartei kā GeoJSON:
@@ -21,16 +21,27 @@ import shapely
 from shapely.ops import unary_union
 from shapely.validation import make_valid
 
-STATUSI: dict[str, str] = {          # statuss -> krāsa kartē
-    "Kailcirte": "#ff4b4b",      # tāda pati kā aplikācijas pogas
-    "Kopšanas cirte": "#f59e0b",
-    "Izlases cirte": "#a855f7",
-    "Atdalošā josla": "#78716c",
-    "Krautuve / ceļš": "#3b82f6",
-    "Neiekļaut": "#9ca3af",
-    "Cits": "#14b8a6",
+STATUSI: dict[str, str] = {          # statuss -> krāsa kartē (un MZP attēlā Excel aktā)
+    "Kailcirte": "#ff4b4b",              # kailcirtes — sarkanā (tāda pati kā aplikācijas pogas)
+    "Kailcirte pēc caurmēra": "#be123c",
+    "Kopšanas cirte": "#2563eb",         # kopšanas un izlases cirtes — zilā
+    "Izlases cirte": "#38bdf8",
+    "Apaugums": "#9ca3af",               # apaugums — pelēkā
+    "Atdalošā josla": "#f59e0b",
+    "Neiekļaut": "#a855f7",
+    "Cits": "#14b8a6",                   # līnijas, punkti
 }
+LAUKUMA_STATUSI = [s for s in STATUSI if s != "Cits"]   # izvēlnē laukumiem
+VECIE_STATUSI = {"Krautuve / ceļš": "Neiekļaut"}       # saglabātie darbi ar noņemtiem statusiem
 NOKLUSETAIS_STATUSS = "Kailcirte"
+
+
+def normalizet_statusu(statuss: str | None, laukums: bool = True) -> str:
+    if statuss in STATUSI:
+        return statuss
+    if statuss in VECIE_STATUSI:
+        return VECIE_STATUSI[statuss]
+    return NOKLUSETAIS_STATUSS if laukums else "Cits"
 
 KML_NS = {"k": "http://www.opengis.net/kml/2.2"}
 
@@ -114,8 +125,8 @@ def ir_laukums(obj: dict) -> bool:
 
 def jauns_objekts(geometry: dict, nosaukums: str, statuss: str | None = None,
                   krasa: str | None = None, piezimes: str = "") -> dict:
-    statuss = statuss or (NOKLUSETAIS_STATUSS if geometry["type"] in ("Polygon", "MultiPolygon")
-                          else "Cits")
+    statuss = normalizet_statusu(statuss, geometry["type"] in ("Polygon", "MultiPolygon")) if statuss else (
+        NOKLUSETAIS_STATUSS if geometry["type"] in ("Polygon", "MultiPolygon") else "Cits")
     return {
         "id": jauns_id(), "nosaukums": nosaukums, "statuss": statuss,
         "krasa": krasa, "nogabals": None, "piezimes": piezimes, "geometry": geometry,
@@ -243,7 +254,133 @@ def nolasit_geojson(saturs: bytes | str, faila_nosaukums: str = "GeoJSON") -> li
 def nolasit_failu(saturs: bytes, faila_nosaukums: str) -> list[dict]:
     if faila_nosaukums.lower().endswith((".geojson", ".json")):
         return nolasit_geojson(saturs, faila_nosaukums)
+    if faila_nosaukums.lower().endswith(".zip"):
+        return nolasit_shp_zip(saturs, faila_nosaukums)
     return nolasit_kml(saturs, faila_nosaukums)
+
+
+# --- Shapefile ---------------------------------------------------------------
+
+SHP_DALAS = (".shp", ".shx", ".dbf", ".prj", ".cpg")
+_NOSAUKUMA_LAUKI = ("nosaukums", "name", "nos", "title", "label", "id")
+_STATUSA_LAUKI = ("statuss", "status", "cirte", "cirtes_veids", "veids")
+
+
+def _shp_crs_transform(prj: str | None, piemers: tuple[float, float] | None):
+    """Transformācija uz WGS84. Bez .prj — pēc koordinātu lieluma (LKS-92 metros vai WGS84 grādos)."""
+    from pyproj import CRS  # noqa: PLC0415
+    if prj and prj.strip():
+        crs = CRS.from_wkt(prj)
+        if crs.to_epsg() == 4326:
+            return None
+        return Transformer.from_crs(crs, 4326, always_xy=True).transform
+    if piemers and abs(piemers[0]) <= 180 and abs(piemers[1]) <= 90:
+        return None
+    return _no_lks()       # LKS-92 / TM — Latvijā izplatītākais
+
+
+def _shp_lauks(ieraksts: dict, lauki: tuple[str, ...]) -> str | None:
+    zemie = {k.lower(): v for k, v in ieraksts.items()}
+    for l in lauki:
+        v = zemie.get(l)
+        if v not in (None, "") and str(v).strip():
+            return str(v).strip()
+    return None
+
+
+def nolasit_shp(dalas: dict[str, bytes], faila_nosaukums: str = "SHP") -> list[dict]:
+    """Shapefile (.shp + .dbf, ieteicams arī .shx un .prj) -> objektu saraksts.
+
+    Koordinātas pārrēķina uz WGS84 pēc .prj (bez tā — LKS-92, ja koordinātas ir metros).
+    Nosaukums — no atribūta name/nosaukums (ja ir), statuss — no statuss/cirte (ja vērtība
+    atbilst kartes statusam), citādi Kailcirte laukumiem.
+    """
+    import io  # noqa: PLC0415
+
+    import shapefile  # noqa: PLC0415 — pyshp
+
+    dalas = {k.lower(): v for k, v in dalas.items()}
+    if ".shp" not in dalas:
+        raise ValueError("Shapefile: nav .shp faila (vajag vismaz .shp un .dbf, ieteicams arī .prj)")
+    cpg = (dalas.get(".cpg") or b"").decode("ascii", "ignore").strip() or "utf-8"
+    r = shapefile.Reader(shp=io.BytesIO(dalas[".shp"]),
+                         shx=io.BytesIO(dalas[".shx"]) if ".shx" in dalas else None,
+                         dbf=io.BytesIO(dalas[".dbf"]) if ".dbf" in dalas else None,
+                         encoding=cpg if cpg.lower() not in ("utf8", "65001") else "utf-8",
+                         encodingErrors="replace")
+    formas = r.shapes()
+    ieraksti = [rec.as_dict() for rec in r.records()] if ".dbf" in dalas else [{}] * len(formas)
+    piemers = next((tuple(f.points[0]) for f in formas if f.points), None)
+    prj = dalas.get(".prj", b"").decode("utf-8", "ignore") or None
+    t = _shp_crs_transform(prj, piemers)
+    pamatnosaukums = re.sub(r"\.(shp|zip)$", "", faila_nosaukums, flags=re.I)
+    objekti = []
+    for forma, ier in zip(formas, ieraksti):
+        gj = forma.__geo_interface__
+        if not gj or not gj.get("coordinates"):
+            continue
+        g = shape(gj)
+        if t is not None:
+            g = shapely.transform(g, lambda c: np.column_stack(t(c[:, 0], c[:, 1])))
+        g = shapely.force_2d(g)
+        if not g.is_valid:
+            g = make_valid(g)
+        geom = shapely.geometry.mapping(g)
+        if geom["type"] == "MultiPolygon":
+            daudzi = [{"type": "Polygon", "coordinates": c} for c in geom["coordinates"]]
+        elif geom["type"] == "MultiLineString":
+            daudzi = [{"type": "LineString", "coordinates": c} for c in geom["coordinates"]]
+        elif geom["type"] == "MultiPoint":
+            daudzi = [{"type": "Point", "coordinates": c} for c in geom["coordinates"]]
+        elif geom["type"] == "GeometryCollection":
+            daudzi = [x for x in geom["geometries"] if x["type"] in ("Polygon", "LineString", "Point")]
+        else:
+            daudzi = [geom]
+        nos = _shp_lauks(ier, _NOSAUKUMA_LAUKI)
+        st_ = _shp_lauks(ier, _STATUSA_LAUKI)
+        st_ = next((s for s in STATUSI if st_ and s.lower() == st_.lower()), None)
+        for gm in daudzi:
+            if gm["type"] not in ("Polygon", "LineString", "Point"):
+                continue
+            gm = {"type": gm["type"], "coordinates": _apalot(gm["coordinates"])}
+            objekti.append(jauns_objekts(gm, nos or f"{pamatnosaukums} {len(objekti) + 1}", statuss=st_))
+    if not objekti:
+        raise ValueError("Shapefile nesatur nevienu laukumu, līniju vai punktu")
+    return objekti
+
+
+def nolasit_shp_zip(saturs: bytes, faila_nosaukums: str = "SHP.zip") -> list[dict]:
+    """ZIP ar vienu vai vairākiem shapefile (katram — .shp, .dbf, .shx, .prj)."""
+    import io  # noqa: PLC0415
+    import os  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+    grupas: dict[str, dict[str, bytes]] = {}
+    with zipfile.ZipFile(io.BytesIO(saturs)) as z:
+        for nos in z.namelist():
+            stem, ext = os.path.splitext(nos)
+            if ext.lower() in SHP_DALAS and not os.path.basename(nos).startswith("."):
+                grupas.setdefault(stem, {})[ext.lower()] = z.read(nos)
+    grupas = {k: v for k, v in grupas.items() if ".shp" in v}
+    if not grupas:
+        raise ValueError("ZIP failā nav shapefile (.shp)")
+    objekti = []
+    for stem, dalas in grupas.items():
+        objekti += nolasit_shp(dalas, os.path.basename(stem))
+    return objekti
+
+
+def grupet_shp_failus(faili: list[tuple[str, bytes]]) -> tuple[dict[str, dict[str, bytes]], list[tuple[str, bytes]]]:
+    """Atsevišķi augšupielādētas .shp/.dbf/.shx/.prj daļas -> {stem: {ext: baiti}}; pārējie faili atsevišķi."""
+    import os  # noqa: PLC0415
+    grupas: dict[str, dict[str, bytes]] = {}
+    citi = []
+    for nos, b in faili:
+        stem, ext = os.path.splitext(nos)
+        if ext.lower() in SHP_DALAS:
+            grupas.setdefault(stem, {})[ext.lower()] = b
+        else:
+            citi.append((nos, b))
+    return grupas, citi
 
 
 # --- Sinhronizācija ar kartē zīmēto -----------------------------------------
@@ -390,7 +527,8 @@ def uz_kml(objekti: list[dict], dokuments: str = "Cirsmas") -> str:
 
 
 __all__ = [
-    "STATUSI", "apvienot_ar_zimejumiem", "sadalit_poligonu", "wgs_geometrija", "ir_laukums", "jauns_objekts", "kopplatiba_ha",
-    "lks_geometrija", "lks_uz_wgs", "mervienibas", "nolasit_failu", "nolasit_geojson",
-    "nolasit_kml", "objekta_krasa", "parklasanas", "robezas", "uz_geojson", "uz_kml",
+    "LAUKUMA_STATUSI", "STATUSI", "apvienot_ar_zimejumiem", "grupet_shp_failus", "ir_laukums", "jauns_objekts",
+    "kopplatiba_ha", "lks_geometrija", "lks_uz_wgs", "mervienibas", "nolasit_failu", "nolasit_geojson",
+    "nolasit_kml", "nolasit_shp", "nolasit_shp_zip", "normalizet_statusu", "objekta_krasa", "parklasanas",
+    "robezas", "sadalit_poligonu", "uz_geojson", "uz_kml", "wgs_geometrija",
 ]

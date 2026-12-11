@@ -8,7 +8,10 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .cirtes import CIRTES_NOSAUKUMI, IZLASES, KAILCIRTE, KOPSANA
+from .cirtes import (
+    APAUGUMS, CIRSANAS_VEIDI, CIRTES_NOSAUKUMI, IZLASES, KAILCIRTE, KAILCIRTE_CAURM, KAILCIRTES_VEIDI,
+    KOPSANA, SKERSLAUKUMA_VEIDI,
+)
 from .formula import parse_formula
 from .rules import Vertejums
 
@@ -115,7 +118,8 @@ def vertejuma_apjoms(v: Vertejums) -> tuple[float, dict[str, float], str]:
     """Cērtamais apjoms pēc cirtes veida (sugu proporcijas — no krājas sadalījuma).
 
     * manuāli ievadīts apjoms aizstāj aprēķināto;
-    * kailcirte — krāja × cērtamā platība (bez atdalošajām joslām);
+    * kailcirte (arī pēc caurmēra) — krāja × cērtamā platība (bez atdalošajām joslām);
+    * apaugums — krāja × platība;
     * kopšanas / izlases — izcērtamais G × veidaugstums × platība;
     * necirst — 0.
     """
@@ -123,14 +127,16 @@ def vertejuma_apjoms(v: Vertejums) -> tuple[float, dict[str, float], str]:
     if v.apjoms_m3_manuali is not None:
         return (*_merogot(v, kopejais, sadalijums, v.apjoms_m3_manuali), "manuāli")
     veids = getattr(v, "cirtes_veids", KAILCIRTE if v.atlauta_kailcirte else None)
-    if veids == KAILCIRTE:
+    if veids == APAUGUMS:
+        return kopejais, sadalijums, metode
+    if veids in KAILCIRTES_VEIDI:
         pl = v.nogabals.platiba_ha
         cert = v.cirsmas_platiba if v.kailcirtes_ha else pl
         if pl and cert < pl - 1e-9:
             jauns = round(kopejais * cert / pl, 2)
             return (*_merogot(v, kopejais, sadalijums, jauns), metode + f", {cert:g} no {pl:g} ha")
         return kopejais, sadalijums, metode
-    if veids in (KOPSANA, IZLASES):
+    if veids in SKERSLAUKUMA_VEIDI:
         jauns = v.sk_cirte.apjoms_m3 if v.sk_cirte else 0.0
         return (*_merogot(v, kopejais, sadalijums, jauns), "šķērslaukums")
     return 0.0, {}, "necirst"
@@ -171,15 +177,17 @@ def aprekinat(
 ) -> FinansuRezultats:
     """Pilns aprēķins: apjomi -> sadalījums pa sugām -> sortimenti -> finanses.
 
-    Katram cirtes veidam sava sortimentu matrica un izdevumi (matricas /
-    izdevumi_pa_veidiem); ja nav dotas — kailcirtei un izlases cirtei `matrica`,
-    kopšanai NOKLUSEJUMA_KOPSANAS_MATRICA, izdevumi visiem `izdevumi_eur_m3`.
+    Katram cirtes veidam sava sortimentu matrica (matricas); ja nav dota — kailcirtei
+    (arī pēc caurmēra) un izlases cirtei `matrica`, kopšanai un apaugumam
+    NOKLUSEJUMA_KOPSANAS_MATRICA. Izdevumi — `izdevumi_eur_m3` visiem cirtes veidiem
+    (vai izdevumi_pa_veidiem, ja doti).
     """
     matrica = matrica or NOKLUSEJUMA_MATRICA
     izdevumi_eur_m3 = izdevumi_eur_m3 or NOKLUSEJUMA_IZDEVUMI
-    matricas = {KAILCIRTE: matrica, IZLASES: matrica, KOPSANA: NOKLUSEJUMA_KOPSANAS_MATRICA,
+    matricas = {KAILCIRTE: matrica, KAILCIRTE_CAURM: matrica, IZLASES: matrica,
+                KOPSANA: NOKLUSEJUMA_KOPSANAS_MATRICA, APAUGUMS: NOKLUSEJUMA_KOPSANAS_MATRICA,
                 **(matricas or {})}
-    izdevumi_pa_veidiem = {**{k: izdevumi_eur_m3 for k in (KAILCIRTE, IZLASES, KOPSANA)},
+    izdevumi_pa_veidiem = {**{k: izdevumi_eur_m3 for k in CIRSANAS_VEIDI},
                            **(izdevumi_pa_veidiem or {})}
 
     apjomi: list[NogabalaApjoms] = []
@@ -204,7 +212,8 @@ def aprekinat(
     izdevumi: dict[str, float] = defaultdict(float)
     detalas: list[dict] = []
     pa_veidiem: dict[str, dict] = {}
-    for veids, sugas in veidu_sugas.items():
+    for veids in sorted(veidu_sugas, key=lambda x: CIRSANAS_VEIDI.index(x) if x in CIRSANAS_VEIDI else 99):
+        sugas = veidu_sugas[veids]
         kol_m3: dict[str, float] = defaultdict(float)
         for suga, m3 in sugas.items():
             kol_m3[MATRICAS_KOLONNA.get(suga, CITI)] += m3

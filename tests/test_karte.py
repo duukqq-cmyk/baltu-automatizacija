@@ -108,32 +108,25 @@ VMD = os.path.join(os.path.dirname(__file__), "..", "dati",
 
 
 @pytest.mark.skipif(not os.path.exists(VMD), reason="Nav parauga PDF")
-def test_parrekins_pec_kartes():
+def test_kartes_cirsma_piesaistita_nogabalam():
+    """Laukums, piesaistīts PDF nogabalam (bez robežām): platība = uzzīmētā, apjoms = krāja × platība."""
     from cirsma.parser import parse_inventory_pdf
     from cirsma.rules import atlasit_kailcirtes
-    from karte.parrekins import labojumi_no_kartes, nogabalu_saraksts, salidzinat
+    from karte.cirsmas import aprekinat_kartes, kartes_rindas
 
     inv = parse_inventory_pdf(VMD)
     cirtami = [v.nogabals for v in atlasit_kailcirtes(inv.nogabali) if v.atlauta_kailcirte]
-    assert len(cirtami) >= 2
     n = cirtami[0]
-    assert n.apzimejums in nogabalu_saraksts(inv)
     puse = (n.platiba_ha * 10_000 / 2) ** 0.5                       # puse no nogabala platības
     o = jauns_objekts(_kvadrats_lks(500_000, 300_000, puse), "Cirsma")
     o["nogabals"] = n.apzimejums
-
-    lab = labojumi_no_kartes(inv, [o], tikai_atzimetie=True)
-    assert sum(1 for l in lab.values() if l.izveletais_veids() == "kailcirte") == 1
-    s = salidzinat(inv, [o], tikai_atzimetie=True)
-    rinda = next(r for r in s.rindas if r["Nogabals"] == n.apzimejums)
-    assert rinda["Uzmērīts kartē ha"] == pytest.approx(n.platiba_ha / 2, abs=0.01)
-    assert rinda["Apjoms pēc m³"] == pytest.approx(rinda["Apjoms pirms m³"] / 2, rel=0.03)
-    assert s.pec.kopejais_m3 == pytest.approx(rinda["Apjoms pēc m³"], abs=0.5)  # tikai šis nogabals
-    assert s.pec.kopejais_m3 < s.pirms.kopejais_m3
-    # Režīms "paturēt pārējos": pārējie cērtamie nogabali paliek cirsmā
-    s2 = salidzinat(inv, [o], tikai_atzimetie=False)
-    assert s2.pec.kopejais_m3 == pytest.approx(
-        s.pirms.kopejais_m3 - rinda["Apjoms pirms m³"] + rinda["Apjoms pēc m³"], abs=1)
+    rindas = kartes_rindas([o], inv, None)
+    assert len(rindas) == 1 and rindas[0].apz == n.apzimejums
+    assert rindas[0].platiba_kartes == pytest.approx(n.platiba_ha / 2, abs=0.01)
+    a = aprekinat_kartes(rindas, {}, inv)
+    assert a.numuri[rindas[0].atslega] == str(n.nr)
+    assert a.fin.kopejais_m3 == pytest.approx(n.kraja_m3_ha * n.platiba_ha / 2, rel=0.02)
+    assert a.pa_cirtes_veidiem()[0]["nogabali"] == [str(n.nr)]
 
 
 # --- Kadastra meklēšana (VZD INSPIRE WFS) ---------------------------------------
@@ -232,22 +225,34 @@ def test_mvr_nogabali_un_vertejums():
 
 
 def test_cirsma_automatiski_sadalas_pa_nogabaliem():
+    from karte.cirsmas import aprekinat_kartes, kartes_rindas
     from karte.mvr import nogabali_no_faila, robezas, uz_inventarizaciju
-    from karte.parrekins import salidzinat, uzmeritas_platibas
+    from karte.parrekins import uzmeritas_platibas
     df = nogabali_no_faila(_mvr_parquet(), "64560020029")
     inv, rob = uz_inventarizaciju("64560020029", df), robezas(df)
     # Cirsma: 60 m no 1. nogabala + 40 m no 2. (100 m augstumā) = 0.6 ha + 0.4 ha
     cirsma = jauns_objekts(_kvadrats_lks(500_040, 300_000, 100), "C")
     assert uzmeritas_platibas([cirsma], rob) == {"3.kv. 1": 0.6, "3.kv. 2": 0.4}
-    # Sīka pārklāšanās ar kaimiņu (< 0.01 ha) tiek atmesta
+    rindas = kartes_rindas([cirsma], inv, rob)
+    assert {r.apz: round(r.platiba_kartes, 2) for r in rindas} == {"3.kv. 1": 0.6, "3.kv. 2": 0.4}
+    a = aprekinat_kartes(rindas, {}, inv)
+    assert a.fin.kopejais_m3 == pytest.approx(300 * 1.0, rel=0.01)   # 300 m³/ha × (0.6+0.4) ha
+    # Sīka pārklāšanās ar kaimiņu (< 0.01 ha) netiek atsevišķi — pieskaitīta lielākajai daļai
     gandriz = jauns_objekts(_kvadrats_lks(500_000.5, 300_000, 99.6), "G")
     assert set(uzmeritas_platibas([gandriz], rob)) == {"3.kv. 1"}
+    r2 = kartes_rindas([gandriz], inv, rob)
+    assert [r.apz for r in r2] == ["3.kv. 1"]
+    assert r2[0].platiba_kartes == pytest.approx(mervienibas(gandriz["geometry"])["platiba_ha"], abs=0.001)
     # Manuāla piesaiste ir noteicošā
     cirsma_p = dict(cirsma, nogabals="3.kv. 2")
     assert uzmeritas_platibas([cirsma_p], rob) == {"3.kv. 2": 1.0}
-    s = salidzinat(inv, [cirsma], tikai_atzimetie=True, nogabalu_robezas=rob)
-    assert s.pec.kopejais_m3 == pytest.approx(300 * 1.0, rel=0.01)   # 300 m³/ha × (0.6+0.4) ha
-    assert s.pirms.kopejais_m3 == pytest.approx(600, rel=0.01)
+    assert [(r.apz, round(r.platiba_kartes, 2)) for r in kartes_rindas([cirsma_p], inv, rob)] == [("3.kv. 2", 1.0)]
+    # Laukums ārpus nogabaliem — viena rinda bez nogabala datiem
+    arpus = jauns_objekts(_kvadrats_lks(510_000, 300_000, 50), "Apaugums", statuss="Apaugums")
+    r3 = kartes_rindas([arpus], inv, rob)
+    assert len(r3) == 1 and r3[0].apz is None and r3[0].bazes is None
+    a3 = aprekinat_kartes(r3, {}, inv)
+    assert a3.fin.kopejais_m3 == 0 and a3.piezimes[r3[0].atslega][0].startswith("⚠ Nav audzes datu")
 
 
 MVR_FIX = os.path.join(os.path.dirname(__file__), "dati", "mvr_64560020029.parquet")
@@ -286,25 +291,27 @@ def test_mvr_sakrit_ar_vmd_pdf():
 
 
 @pytest.mark.skipif(not os.path.exists(MVR_FIX), reason="Nav parauga")
-def test_visa_zemes_vieniba_bez_jaunaudzem():
-    """Uzzīmējot visu zemes vienību, cirsmā nonāk tikai kailcirtei atbilstošie nogabali."""
+def test_visa_zemes_vieniba_seko_zimejumam():
+    """Uzzīmējot visu zemes vienību kā kailcirti, aprēķinā ir viss uzzīmētais; neatbilstošajiem — ✎/⚠."""
     import shapely
-    from shapely.geometry import mapping as _map
     from cirsma.rules import atlasit_kailcirtes
+    from karte.cirsmas import aprekinat_kartes, kartes_rindas
     from karte.mvr import nogabali_no_faila, robezas, uz_inventarizaciju
-    from karte.parrekins import salidzinat
     with open(MVR_FIX, "rb") as f:
         df = nogabali_no_faila(f.read(), "64560020029")
     inv, rob = uz_inventarizaciju("64560020029", df), robezas(df)
     visa = shapely.union_all([shapely.from_wkb(b) for b in df["geom"]]).buffer(0.0001)
     ext = [[round(x, 6), round(y, 6)] for x, y in visa.exterior.coords]
     o = jauns_objekts({"type": "Polygon", "coordinates": [ext]}, "Visa ZV")
-    s = salidzinat(inv, [o], nogabalu_robezas=rob)
-    sakotnejais = sum(1 for v in atlasit_kailcirtes(inv.nogabali) if v.atlauta_kailcirte)
-    assert sum(r["Cirte pēc"] == "Kailcirte" for r in s.rindas) == sakotnejais
-    assert any(r["Piezīme"].startswith("⚠ Atzīmēts kartē") for r in s.rindas)
-    s2 = salidzinat(inv, [o], nogabalu_robezas=rob, ieklaut_neatbilstosos=True)
-    assert s2.pec.kopejais_m3 > s.pec.kopejais_m3
+    rindas = kartes_rindas([o], inv, rob)
+    assert {r.apz for r in rindas} == set(rob)
+    assert sum(r.platiba_kartes for r in rindas) == pytest.approx(mervienibas(o["geometry"])["platiba_ha"], rel=1e-3)
+    a = aprekinat_kartes(rindas, {}, inv)
+    cirtami = {v.nogabals.apzimejums for v in atlasit_kailcirtes(inv.nogabali) if v.atlauta_kailcirte}
+    for r in rindas:
+        v = a.vertejumi.get(r.atslega)
+        if v is not None and r.apz not in cirtami:
+            assert v.pamatojums.startswith("✎ Manuāli: Kailcirte"), r.apz   # redzams, ka neatbilst
 
 
 def test_vzd_proxy_no_vides(monkeypatch):
@@ -367,10 +374,8 @@ def test_automatiskas_cirsmas_sadala_lielu_nogabalu():
     """3,2 ha slapjajā damaksnī -> kailcirte 2 ha + josla 0,5 ha + kailcirte 0,7 ha."""
     from cirsma.parser import Inventarizacija, Nogabals
     from karte.geometrija import lks_geometrija, mervienibas
-    from karte.parrekins import (
-        JOSLAS_STATUSS, automatiskas_cirsmas, blakus_kailcirsu_bridinajumi, labojumi_no_kartes,
-    )
-    from cirsma.labojumi import novertet_ar_labojumiem
+    from karte.cirsmas import aprekinat_kartes, kartes_rindas
+    from karte.parrekins import JOSLAS_STATUSS, automatiskas_cirsmas, blakus_kailcirsu_bridinajumi
 
     n = Nogabals(nr=1, platiba_ha=3.2, zemes_veids="Mežaudze", meza_tips="Dms", formula="10B75",
                  bonitate="I", vid_augstums=24, vid_caurmers=26, vecums=75, kraja_m3_ha=250)
@@ -382,9 +387,11 @@ def test_automatiskas_cirsmas_sadala_lielu_nogabalu():
     ha = [round(mervienibas(o["geometry"])["platiba_ha"], 2) for o in obj]
     assert ha == pytest.approx([2.0, 0.5, 0.7], abs=0.01)
     assert blakus_kailcirsu_bridinajumi(obj, inv, {n.apzimejums: g}) == []   # josla atdala
-    lab = labojumi_no_kartes(inv, obj, nogabalu_robezas={n.apzimejums: g})
-    v = novertet_ar_labojumiem(inv.nogabali, lab)[0]
-    assert v.kailcirtes_ha == pytest.approx([2.0, 0.7], abs=0.01)
+    rindas = kartes_rindas(obj, inv, {n.apzimejums: g})        # josla nav cirsma
+    assert [round(r.platiba_kartes, 2) for r in rindas] == pytest.approx([2.0, 0.7], abs=0.01)
+    a = aprekinat_kartes(rindas, {}, inv)
+    assert [a.numuri[r.atslega] for r in rindas] == ["1 (1)", "1 (2)"]
+    assert a.fin.kopejais_m3 == pytest.approx(250 * 2.7, rel=0.01)
     # bez joslas abas kailcirtes saskaras -> brīdinājums
     bez_joslas = [o for o in obj if o["statuss"] != JOSLAS_STATUSS]
     from shapely.geometry import mapping

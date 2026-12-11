@@ -2,7 +2,7 @@
 
 Krāsas nozīme:
   * katrai sadaļai sava krāsa (navigācija, lapas virsraksts, sākuma kartītes);
-  * cirtes veidiem — tās pašas krāsas kā kartē (kailcirte sarkana, kopšana oranža, izlase violeta);
+  * cirtes veidiem — tās pašas krāsas kā kartē (kailcirtes sarkanas, kopšana un izlase zilas, apaugums pelēks);
   * pogās ikonas ir teksta krāsā (standarta Streamlit izskats).
 """
 from __future__ import annotations
@@ -20,12 +20,9 @@ SADALAS: dict[str, tuple[str, str, str]] = {
     "skice":      ("draw",        "#ff4b4b", "views/skice.py"),   # cirsmas (kailcirtes) krāsa kā Kartē
 }
 
-# Cirtes veidu krāsas (sakrīt ar kartes statusiem karte/geometrija.STATUSI)
-CIRTES_KRASAS = {"Kailcirte": "#ff4b4b", "Kopšanas cirte": "#f59e0b", "Izlases cirte": "#a855f7"}
 
 # Meža inventarizācijas datu avoti (arī lapā Saglabātie)
 AVOTS_PDF = ":material/description: No inventarizācijas PDF"
-AVOTS_KARTE = ":material/map: Aprēķins no kartes"
 AVOTS_NOVERTEJUMS = ":material/calculate: Cirsmas novērtējums"
 
 

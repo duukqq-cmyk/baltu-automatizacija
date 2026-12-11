@@ -1,12 +1,14 @@
 """Nogabala cirtes veida noteikšana.
 
 Secība (katram nogabalam viens lēmums):
-  1. Kailcirte — valdošā suga sasniegusi galvenās cirtes vecumu VAI valdaudzes
-     vidējo caurmēru (P/E/B); baltalksnis — ≥ 25 g. VAI ≥ 16 cm. Platību ierobežo
-     pēc meža tipa (sausieņi 5 ha, citi 2 ha), lielāku nogabalu sadala (cirtes.py).
+  1. Kailcirte — valdošā suga sasniegusi galvenās cirtes vecumu; "Kailcirte pēc caurmēra" —
+     vecums nav sasniegts, bet valdaudzes vidējais caurmērs ir (P/E/B); baltalksnis — ≥ 25 g.
+     VAI ≥ 16 cm. Platību ierobežo pēc meža tipa (sausieņi 5 ha, citi 2 ha), lielāku
+     nogabalu sadala (cirtes.py).
   2. Izlases cirte — tikai manuāli izvēlēta (Gkrit + 1).
   3. Kopšanas cirte — ja kailcirte nav atļauta un izcērtamais G ≥ 4 m²/ha (Gmin + 1).
-  4. Citādi — necirst.
+  4. Apaugums — tikai manuāli (lauksaimniecības zemes apaugums): visa krāja, bez platības limita.
+  5. Citādi — necirst.
 """
 from __future__ import annotations
 
@@ -14,8 +16,9 @@ import re
 from dataclasses import dataclass, field
 
 from .cirtes import (
-    CIRTES_NOSAUKUMI, IZLASES, KAILCIRTE, KOPSANA, NECIRST, NOKLUSEJUMA_NOTEIKUMI, Noteikumi,
-    SkerslaukumaCirte, max_kailcirtes_platiba, sadalit_kailcirtes, skerslaukuma_cirte,
+    APAUGUMS, CIRTES_NOSAUKUMI, IZLASES, KAILCIRTE, KAILCIRTE_CAURM, KAILCIRTES_VEIDI, KOPSANA, NECIRST,
+    NOKLUSEJUMA_NOTEIKUMI, SKERSLAUKUMA_VEIDI, Noteikumi, SkerslaukumaCirte, max_kailcirtes_platiba,
+    sadalit_kailcirtes, skerslaukuma_cirte,
 )
 from .formula import parse_formula, SUGU_NOSAUKUMI
 from .parser import Nogabals
@@ -75,6 +78,7 @@ class Vertejums:
     kailcirte_pec_kriterijiem: bool = False   # vai kailcirte atļauta pēc vecuma/caurmēra
     manuals_veids: bool = False
     cirtes_apraksts: str = ""                 # platību sadalījums / kopšanas aprēķins
+    pec_caurmera: bool = False                # kailcirte atļauta pēc caurmēra (vecums nav sasniegts)
 
     @property
     def cirtams(self) -> bool:
@@ -87,9 +91,9 @@ class Vertejums:
     @property
     def cirsmas_platiba(self) -> float:
         """Faktiski cērtamā platība (kailcirtēm — bez atdalošajām joslām)."""
-        if self.cirtes_veids == KAILCIRTE:
+        if self.cirtes_veids in KAILCIRTES_VEIDI:
             return round(sum(self.kailcirtes_ha), 2)
-        if self.cirtes_veids in (KOPSANA, IZLASES):
+        if self.cirtes_veids in (KOPSANA, IZLASES, APAUGUMS):
             return self.nogabals.platiba_ha
         return 0.0
 
@@ -107,6 +111,7 @@ def riska_karogi(n: Nogabals, atlauta: bool, veids: str | None = None) -> list[s
     planots = (n.planots or "").lower()
     if veids is None:
         veids = KAILCIRTE if atlauta else NECIRST
+    kailcirte = veids in KAILCIRTES_VEIDI
 
     for josla in n.aizsargjoslas:
         m = re.search(r"\d{8}", josla)
@@ -114,21 +119,21 @@ def riska_karogi(n: Nogabals, atlauta: bool, veids: str | None = None) -> list[s
         nosaukums = josla.rsplit("/", 1)[-1].strip() or josla
         if kods.startswith("4002"):
             k.append(f"⚠ Ūdens objektu aizsargjosla {kods} ({nosaukums}) — kailcirte var būt ierobežota"
-                     + ("; apsver izlases cirti" if veids == KAILCIRTE else ""))
+                     + ("; apsver izlases cirti" if kailcirte else ""))
         else:
             k.append(f"⚠ Apgrūtinājums {kods} ({nosaukums}) — jāpārbauda ierobežojumi")
 
     if n.planots:
         if "izlases" in planots and veids != IZLASES:
             k.append(f"ℹ VMD plānotā darbība: {n.planots} — apsver izlases cirti (Cirtes veids)")
-        elif veids == KAILCIRTE and "kailcirte" not in planots:
+        elif kailcirte and "kailcirte" not in planots:
             k.append(f"⚠ VMD plānotā darbība: {n.planots} (nevis kailcirte)")
-        elif veids != KAILCIRTE and "kailcirte" in planots:
+        elif not kailcirte and veids != APAUGUMS and "kailcirte" in planots:
             k.append("ℹ VMD plāno kailcirti, bet pēc mūsu kritērijiem tā vēl nav atļauta — pārbaudīt")
 
     if n.plantacija:
         k.append("ℹ Plantācijas audze")
-    if veids == KAILCIRTE and n.vecums is not None and n.vecums < JAUNAUDZES_VECUMS:
+    if kailcirte and n.vecums is not None and n.vecums < JAUNAUDZES_VECUMS:
         k.append(f"ℹ Jaunaudze ({n.vecums} g.) — kailcirte atļauta tikai sugas dēļ, pārbaudīt lietderību")
     if n.otrais_stavs:
         k.append(f"ℹ 2. stāvs: {n.otrais_stavs}")
@@ -153,10 +158,13 @@ def riska_karogi(n: Nogabals, atlauta: bool, veids: str | None = None) -> list[s
 
 
 def novertet_nogabalu(n: Nogabals, veids: str | None = None,
-                      nt: Noteikumi = NOKLUSEJUMA_NOTEIKUMI) -> Vertejums | None:
+                      nt: Noteikumi = NOKLUSEJUMA_NOTEIKUMI,
+                      dalit_kailcirti: bool = True) -> Vertejums | None:
     """Novērtē nogabalu un nosaka cirtes veidu. None — nav mežaudze.
 
     veids — lietotāja izvēlētais cirtes veids (None = automātiski).
+    dalit_kailcirti — False: kailcirtes platība = visa platība (kartē uzzīmēto laukumu
+    neatkarīgi no max platības nesadala, tikai brīdina).
     """
     v = _novertet_kriterijus(n)
     if v is None:
@@ -167,7 +175,7 @@ def novertet_nogabalu(n: Nogabals, veids: str | None = None,
 
     if veids is None:
         if v.atlauta_kailcirte:
-            veids = KAILCIRTE
+            veids = KAILCIRTE_CAURM if v.pec_caurmera else KAILCIRTE
         else:
             kops = _sk_cirte(v, n, KOPSANA, nt)
             if isinstance(kops, SkerslaukumaCirte) and kops.atbilst:
@@ -182,11 +190,16 @@ def novertet_nogabalu(n: Nogabals, veids: str | None = None,
         v.manuals_veids = True
 
     v.cirtes_veids = veids
-    v.atlauta_kailcirte = veids == KAILCIRTE
-    if veids == KAILCIRTE:
+    v.atlauta_kailcirte = veids in KAILCIRTES_VEIDI
+    if veids in KAILCIRTES_VEIDI:
         max_ha, tips = max_kailcirtes_platiba(n.meza_tips, nt)
         v.max_kailcirte_ha = max_ha
-        if n.kartes_dalas:
+        if not dalit_kailcirti:
+            v.kailcirtes_ha, v.atdalosa_ha = [round(n.platiba_ha, 2)], 0.0
+            if n.platiba_ha > max_ha + 0.005:
+                piezimes.append(f"⚠ Kailcirte {n.platiba_ha:.2f} ha > {max_ha:g} ha ({tips}) — "
+                                "sadali kartē ar atdalošo joslu")
+        elif n.kartes_dalas:
             # kartē uzzīmētās kailcirtes — katru vērtē atsevišķi (lielāku par max sadala)
             v.kailcirtes_ha, v.atdalosa_ha = [], 0.0
             for d in n.kartes_dalas:
@@ -200,7 +213,8 @@ def novertet_nogabalu(n: Nogabals, veids: str | None = None,
                 pamats += ". Kailcirtes pēc kartes: " + " + ".join(f"{d:.2f}" for d in n.kartes_dalas) + " ha"
         else:
             v.kailcirtes_ha, v.atdalosa_ha = sadalit_kailcirtes(n.platiba_ha, max_ha, nt)
-        if not n.kartes_dalas and (len(v.kailcirtes_ha) > 1 or sum(v.kailcirtes_ha) < n.platiba_ha - 0.005):
+        if dalit_kailcirti and not n.kartes_dalas and (
+                len(v.kailcirtes_ha) > 1 or sum(v.kailcirtes_ha) < n.platiba_ha - 0.005):
             dalas = " + ".join(f"{d:.2f}" for d in v.kailcirtes_ha)
             neizm = round(n.platiba_ha - sum(v.kailcirtes_ha) - v.atdalosa_ha, 2)
             pamats += (f". Max kailcirte {max_ha:g} ha ({tips}): cērt {dalas} ha"
@@ -208,7 +222,7 @@ def novertet_nogabalu(n: Nogabals, veids: str | None = None,
                        + (f", neizcērtams atlikums {neizm:g} ha" if neizm > 0.004 else ""))
         if "nav atpazīts" in tips:
             piezimes.append(f"⚠ Max kailcirtes platība: {tips}")
-    elif veids in (KOPSANA, IZLASES):
+    elif veids in SKERSLAUKUMA_VEIDI:
         sk = _sk_cirte(v, n, veids, nt)
         nos = CIRTES_NOSAUKUMI[veids]
         if isinstance(sk, str):
@@ -221,6 +235,9 @@ def novertet_nogabalu(n: Nogabals, veids: str | None = None,
                 piezimes.append(f"⚠ {nos}: izcērtamais G {sk.izcertamais_g:g} m²/ha < "
                                 f"{nt.min_izcertamais_g:g} — var neatmaksāties")
             piezimes += [f"ℹ {p}" for p in sk.piezimes]
+    elif veids == APAUGUMS:
+        pamats = "Apaugums — cērt visu krāju (krāja × platība)"
+        v.pamatojums = ""
     v.cirtes_apraksts = pamats[len(v.pamatojums):].removeprefix(". ")
     v.pamatojums = pamats
     v.bridinajumi = piezimes + riska_karogi(n, v.atlauta_kailcirte, veids)
@@ -249,7 +266,8 @@ def _novertet_kriterijus(n: Nogabals) -> Vertejums | None:
             return Vertejums(n, suga, True, f"{nosaukums}: {vecums} g. ≥ {BALTALKSNIS_VECUMS} g.")
         if n.vid_caurmers is not None and n.vid_caurmers >= BALTALKSNIS_CAURMERS:
             return Vertejums(n, suga, True,
-                             f"{nosaukums}: vid. caurmērs {n.vid_caurmers} cm ≥ {BALTALKSNIS_CAURMERS} cm")
+                             f"{nosaukums}: vid. caurmērs {n.vid_caurmers:g} cm ≥ {BALTALKSNIS_CAURMERS} cm",
+                             pec_caurmera=True)
         return Vertejums(n, suga, False,
                          f"{nosaukums} nav sasniedzis ne {BALTALKSNIS_VECUMS} g. ({vecums if vecums is not None else '—'} g.), "
                          f"ne {BALTALKSNIS_CAURMERS} cm caurmēru ({n.vid_caurmers if n.vid_caurmers is not None else '—'} cm)")
@@ -272,8 +290,9 @@ def _novertet_kriterijus(n: Nogabals) -> Vertejums | None:
         if c_slieksnis is not None and n.vid_caurmers >= c_slieksnis:
             return Vertejums(
                 n, suga, True,
-                f"{nosaukums} sasniedzis ciršanas caurmēru: {n.vid_caurmers} cm ≥ "
+                f"{nosaukums} sasniedzis ciršanas caurmēru: {n.vid_caurmers:g} cm ≥ "
                 f"{c_slieksnis} cm (bonitāte {n.bonitate})",
+                pec_caurmera=True,
             )
 
     if suga not in CIRSANAS_VECUMS:

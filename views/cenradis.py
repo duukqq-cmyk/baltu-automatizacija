@@ -13,10 +13,10 @@ import pandas as pd
 import streamlit as st
 
 from cirsma.cenradis import (
-    ATSLEGA_VARIANTI, NOV_KOLONNAS, SADALAS, SADALU_NOSAUKUMI, VEIDI, Cenradis, CenrazaVarianti,
+    ATSLEGA_VARIANTI, NOV_KOLONNAS, SADALAS, SADALU_NOSAUKUMI, Cenradis, CenrazaVarianti,
     sadalas_dati,
 )
-from cirsma.cirtes import CIRTES_NOSAUKUMI, KAILCIRTE, Noteikumi
+from cirsma.cirtes import Noteikumi
 from cirsma.sortiment import CITI, MATRICAS_KOLONNA
 from views.kopigi import aktivais_cenradis, cenradis_mainits, glabatuve, izvele, lietotajs, varianti
 
@@ -117,99 +117,108 @@ def _variantu_josla(sadala: str) -> None:
 
 # --- Redaktori -----------------------------------------------------------------
 
-def _matricas_redaktors(sadala: str) -> None:
-    """Kartītes pa sugām: katram sortimentam cena un īpatsvars ar +/− pogām."""
+def _sortimentu_redaktors() -> None:
+    """Kartītes pa sugām: katram sortimentam cena (visiem cirtes veidiem) un iznākums %."""
+    sadala = "sortimenti"
     nos = izv[sadala]
-    matrica = copy.deepcopy(v.sadalas[sadala]["varianti"][nos]["matrica"])
-    pref = f"cm_{sadala}_{nos}_{versija}"
-    sugas = list(matrica)
+    dati = copy.deepcopy(v.sadalas[sadala]["varianti"][nos]["sortimenti"])
+    pref = f"cs_{nos}_{versija}"
+    sugas = list(dati)
     jauna: dict = {}
     for rinda in range(0, len(sugas), 2):
         kolonnas_ui = st.columns(2, gap="medium")
         for kol_ui, suga in zip(kolonnas_ui, sugas[rinda:rinda + 2]):
             with kol_ui.container(border=True):
-                jauna[suga] = _sugas_kartite(sadala, pref, suga, matrica[suga])
-    _saglabat_datus(sadala, {"matrica": jauna})
+                jauna[suga] = _sugas_kartite(pref, suga, dati[suga])
+    _saglabat_datus(sadala, {"sortimenti": jauna})
 
-    brivas = [k_ for k_ in dict.fromkeys([*MATRICAS_KOLONNA.values(), CITI]) if k_ not in matrica]
+    brivas = [k_ for k_ in dict.fromkeys([*MATRICAS_KOLONNA.values(), CITI]) if k_ not in dati]
     if brivas:
         with st.popover(":material/add: Pievienot sugu"):
             suga = st.selectbox("Suga", brivas, format_func=lambda k_: f"{KOLONNU_NOS.get(k_, k_)} ({k_})",
                                 key=f"{pref}_jsuga")
             if st.button("Pievienot", key=f"{pref}_jsuga_b", type="primary"):
-                jauna[suga] = {"Malka": [38.0, 1.0]}
-                _saglabat_datus(sadala, {"matrica": jauna})
+                jauna[suga] = {"Malka": [38.0, 1.0, 1.0]}
+                _saglabat_datus(sadala, {"sortimenti": jauna})
                 _parzimet()
                 st.rerun()
 
 
-def _sugas_kartite(sadala: str, pref: str, suga: str, sortimenti: dict) -> dict:
-    galva, summa_vieta = st.columns([3, 2], vertical_alignment="center")
-    galva.markdown(f"**{KOLONNU_NOS.get(suga, suga)}** <span style='color:#6b7280'>({suga})</span>",
-                   unsafe_allow_html=True)
-    h = st.columns([2.2, 2.2, 2.2, 0.6])
+def _summa_html(summa: float) -> str:
+    if abs(summa - 100) <= 0.05:
+        return f"<span style='color:#16A34A'>✓ {summa:.0f} %</span>"
+    return f"<span style='color:#DC2626'>⚠ {summa:.1f} %</span>"
+
+
+_KOL = [2.1, 1.7, 1.7, 1.7, 0.5]
+
+
+def _sugas_kartite(pref: str, suga: str, sortimenti: dict) -> dict:
+    st.markdown(f"**{KOLONNU_NOS.get(suga, suga)}** <span style='color:#6b7280'>({suga})</span>",
+                unsafe_allow_html=True)
+    h = st.columns(_KOL)
     h[0].caption("Sortiments")
     h[1].caption("Cena €/m³")
-    h[2].caption("Īpatsvars %")
+    h[2].caption("Galvenā cirte %")
+    h[3].caption("Kopšana %")
     rez: dict = {}
     for sort, x in sortimenti.items():
-        c = st.columns([2.2, 2.2, 2.2, 0.6], vertical_alignment="center")
+        c = st.columns(_KOL, vertical_alignment="center")
         c[0].markdown(sort)
         cena = c[1].number_input(f"{suga} {sort} cena", min_value=0.0, value=float(x[0]), step=1.0,
                                  format="%.2f", key=f"{pref}_{suga}_{sort}_c", label_visibility="collapsed")
-        proc = c[2].number_input(f"{suga} {sort} %", min_value=0.0, max_value=100.0,
+        galv = c[2].number_input(f"{suga} {sort} galvenā %", min_value=0.0, max_value=100.0,
                                  value=round(float(x[1]) * 100, 2), step=1.0, format="%.1f",
-                                 key=f"{pref}_{suga}_{sort}_p", label_visibility="collapsed")
-        if c[3].button("✕", key=f"{pref}_{suga}_{sort}_x", help=f"Noņemt {sort}", type="tertiary"):
-            sortimenti_bez = {k_: x_ for k_, x_ in sortimenti.items() if k_ != sort}
-            _saglabat_datus(sadala, {"matrica": {**v.sadalas[sadala]["varianti"][izv[sadala]]["matrica"],
-                                                 suga: sortimenti_bez}})
+                                 key=f"{pref}_{suga}_{sort}_g", label_visibility="collapsed")
+        kops = c[3].number_input(f"{suga} {sort} kopšana %", min_value=0.0, max_value=100.0,
+                                 value=round(float(x[2]) * 100, 2), step=1.0, format="%.1f",
+                                 key=f"{pref}_{suga}_{sort}_k", label_visibility="collapsed")
+        if c[4].button("✕", key=f"{pref}_{suga}_{sort}_x", help=f"Noņemt {sort}", type="tertiary"):
+            visi = v.sadalas["sortimenti"]["varianti"][izv["sortimenti"]]["sortimenti"]
+            _saglabat_datus("sortimenti", {"sortimenti": {**visi, suga: {k_: x_ for k_, x_ in sortimenti.items()
+                                                                         if k_ != sort}}})
             _parzimet()
             st.rerun()
-        rez[sort] = [cena, proc / 100]
-    summa = sum(p for _, p in rez.values()) * 100
-    if abs(summa - 100) <= 0.05:
-        summa_vieta.markdown(f"<div style='text-align:right;color:#16A34A;font-size:14px'>"
-                             f"✓ {summa:.0f} %</div>", unsafe_allow_html=True)
-    else:
-        summa_vieta.markdown(f"<div style='text-align:right;color:#DC2626;font-size:14px'>"
-                             f"⚠ {summa:.1f} % (jābūt 100 %)</div>", unsafe_allow_html=True)
+        rez[sort] = [cena, galv / 100, kops / 100]
+    s = st.columns(_KOL)
+    s[0].caption("Kopā")
+    s[2].markdown(f"<div style='font-size:13px'>{_summa_html(sum(x[1] for x in rez.values()) * 100)}</div>",
+                  unsafe_allow_html=True)
+    s[3].markdown(f"<div style='font-size:13px'>{_summa_html(sum(x[2] for x in rez.values()) * 100)}</div>",
+                  unsafe_allow_html=True)
     with st.popover(":material/add: Sortiments", use_container_width=False):
         jauns = st.text_input("Nosaukums", key=f"{pref}_{suga}_jn", placeholder="piem., Finieris")
         jc = st.number_input("Cena €/m³", min_value=0.0, value=50.0, step=1.0, key=f"{pref}_{suga}_jc")
-        jp = st.number_input("Īpatsvars %", min_value=0.0, max_value=100.0, value=0.0, step=1.0,
-                             key=f"{pref}_{suga}_jp")
+        jg = st.number_input("Galvenā cirte %", min_value=0.0, max_value=100.0, value=0.0, step=1.0,
+                             key=f"{pref}_{suga}_jg")
+        jk = st.number_input("Kopšana %", min_value=0.0, max_value=100.0, value=0.0, step=1.0,
+                             key=f"{pref}_{suga}_jk")
         if st.button("Pievienot", key=f"{pref}_{suga}_jb", type="primary"):
             if not jauns.strip():
                 st.error("Ievadi sortimenta nosaukumu")
             elif jauns.strip() in rez:
                 st.error("Tāds sortiments jau ir")
             else:
-                rez[jauns.strip()] = [jc, jp / 100]
-                _saglabat_datus(sadala, {"matrica": {**v.sadalas[sadala]["varianti"][izv[sadala]]["matrica"],
-                                                     suga: rez}})
+                rez[jauns.strip()] = [jc, jg / 100, jk / 100]
+                visi = v.sadalas["sortimenti"]["varianti"][izv["sortimenti"]]["sortimenti"]
+                _saglabat_datus("sortimenti", {"sortimenti": {**visi, suga: rez}})
                 _parzimet()
                 st.rerun()
     return rez
 
 
 def _izdevumu_redaktors() -> None:
-    """Izdevumi €/m³ katram cirtes veidam (+/− pogas) un peļņas rezerve."""
+    """Izdevumi €/m³ (vienādi visiem cirtes veidiem) un peļņas rezerve."""
     nos = izv["izdevumi"]
     dati = v.sadalas["izdevumi"]["varianti"][nos]
     izd = dati["izdevumi"]
     pref = f"ci_{nos}_{versija}"
-    pozicijas = list(dict.fromkeys(p for vd in VEIDI for p in izd.get(vd, {})))
-    jauni: dict = {vd: {} for vd in VEIDI}
-    kol = st.columns(len(VEIDI), gap="medium")
-    for kol_ui, vd in zip(kol, VEIDI):
-        with kol_ui.container(border=True):
-            st.markdown(f"**{CIRTES_NOSAUKUMI[vd]}**")
-            for p in pozicijas:
-                jauni[vd][p] = st.number_input(f"{p}, €/m³", min_value=0.0,
-                                               value=float(izd.get(vd, {}).get(p, 0.0)), step=0.5,
-                                               format="%.2f", key=f"{pref}_{vd}_{p}")
-            st.caption(f"Kopā: **{sum(jauni[vd].values()):.2f} €/m³**")
+    jauni: dict = {}
+    kol = st.columns(len(izd) + 1, gap="medium", vertical_alignment="bottom")
+    for kol_ui, p in zip(kol, izd):
+        jauni[p] = kol_ui.number_input(f"{p}, €/m³", min_value=0.0, value=float(izd[p]), step=0.5,
+                                       format="%.2f", key=f"{pref}_{p}")
+    kol[-1].metric("Kopā", f"{sum(jauni.values()):.2f} €/m³")
     k1, k2 = st.columns([2, 3], vertical_alignment="bottom")
     pelna = k1.number_input("Peļņas rezerve, %", min_value=0.0, max_value=80.0,
                             value=round(float(dati["pelnas_rezerve"]) * 100, 1), step=1.0, format="%.1f",
@@ -217,8 +226,7 @@ def _izdevumu_redaktors() -> None:
     with k2.popover(":material/add: Izdevumu pozīcija"):
         jp = st.text_input("Nosaukums", key=f"{pref}_jp", placeholder="piem., Meža ceļa remonts")
         if st.button("Pievienot", key=f"{pref}_jpb", type="primary") and jp.strip():
-            for vd in VEIDI:
-                jauni[vd][jp.strip()] = 0.0
+            jauni[jp.strip()] = 0.0
             _saglabat_datus("izdevumi", {"izdevumi": jauni, "pelnas_rezerve": pelna})
             _parzimet()
             st.rerun()
@@ -227,7 +235,7 @@ def _izdevumu_redaktors() -> None:
 
 def _kartejuma_redaktors() -> None:
     bazes = _bazes("kartejums")
-    visi_sort = sorted({s for sort in aktivais_cenradis().matricas[KAILCIRTE].values() for s in sort}
+    visi_sort = sorted({s for sort in aktivais_cenradis().sortimenti.values() for s in sort}
                        | {s for kart in bazes["kartejums"].values() for s in kart.values()})
     df = pd.DataFrame([{"Suga": k_, **{NOV_KOLONNAS[l]: kart.get(l, "") for l in NOV_KOLONNAS}}
                        for k_, kart in bazes["kartejums"].items()])
@@ -268,19 +276,17 @@ def _noteikumu_redaktors() -> None:
 
 
 # --- Cilnes ----------------------------------------------------------------------
-cilnes = st.tabs([":red[:material/forest:] Kailcirte", ":orange[:material/eco:] Kopšanas cirte",
-                  ":violet[:material/park:] Izlases cirte", ":green[:material/payments:] Izdevumi un peļņa",
+cilnes = st.tabs([":green[:material/forest:] Cenas un sortimenti", ":green[:material/payments:] Izdevumi un peļņa",
                   ":blue[:material/calculate:] Novērtējuma kartējums", ":gray[:material/rule:] Noteikumi",
                   ":gray[:material/history:] Vēsture"])
 APRAKSTI = {
-    "kailcirte": "Sortimentu iznākums kailcirtē. Šīs cenas izmanto arī cirsmas novērtējuma kalkulators.",
-    "kopsana": "Kopšanas cirtē iznāk galvenokārt tara, papīrmalka un malka.",
-    "izlases": "Izlases cirtē cērt arī resnos kokus — iekļauj zāģbaļķus, finieri u.c.",
-    "izdevumi": "Izdevumi EUR uz izcirsto m³ katram cirtes veidam. Kopšanā ciršana un pievešana parasti ir "
-                "dārgāka par m³ nekā kailcirtē.",
-    "kartejums": "Kā cirsmas novērtējuma kolonnas (Resnā, Vidējā, Tievā …) pārvēršas sortimentos. Cenas ņem no "
-                 "kailcirtes cenrāža. Pārdodamo cirsmu PDF nav atsevišķas P. malkas — tur Tievā tiek sadalīta "
-                 "starp Tievās un P. malkas sortimentiem pēc kailcirtes īpatsvariem.",
+    "sortimenti": "Cena katram sortimentam ir viena visiem cirtes veidiem. Iznākums (%) — cik no sugas "
+                  "apjoma iznāk katrs sortiments: **galvenā cirte** — kailcirte, kailcirte pēc caurmēra, "
+                  "izlases cirte; **kopšana** — kopšanas cirte un apaugums (tievāki koki, bez zāģbaļķiem).",
+    "izdevumi": "Izdevumi EUR uz izcirsto m³ — vienādi visiem cirtes veidiem.",
+    "kartejums": "Kā cirsmas novērtējuma kolonnas (Resnā, Vidējā, Tievā …) pārvēršas sortimentos. Pārdodamo "
+                 "cirsmu PDF nav atsevišķas P. malkas — tur Tievā tiek sadalīta starp Tievās un P. malkas "
+                 "sortimentiem pēc galvenās cirtes iznākuma.",
     "noteikumi": "Ciršanas noteikumi. Sausieņi: sils, mētrājs, lāns, damaksnis, vēris, gārša; pārējie "
                  "(slapjaiņi, purvaiņi, āreņi, kūdreņi) — mazākais limits.",
 }
@@ -288,8 +294,8 @@ for cilne, sadala in zip(cilnes, SADALAS):
     with cilne:
         _variantu_josla(sadala)
         st.caption(APRAKSTI[sadala])
-        if sadala in ("kailcirte", "kopsana", "izlases"):
-            _matricas_redaktors(sadala)
+        if sadala == "sortimenti":
+            _sortimentu_redaktors()
         elif sadala == "izdevumi":
             _izdevumu_redaktors()
         elif sadala == "kartejums":
