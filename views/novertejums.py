@@ -22,6 +22,7 @@ from cirsma.novertejums import (
     kopsummas,
     parse_novertejums_failu,
     rindas_vertibas,
+    sugu_kopsavilkums,
     vertet,
 )
 from cirsma.ocr import OcrNavPieejams
@@ -77,7 +78,7 @@ def _iestatijumi() -> list[str]:
             st.toggle(f"{r['label']} ({r['unit']})", key=f"nov_radit_{k}",
                       disabled=r.get("locked", False))
         st.divider()
-        st.toggle("Sadalījums pa sugām", key="nov_radit_sugas")
+        st.toggle("Pa sugām — arī koku skaits un sortimentu grupas", key="nov_radit_sugas")
         if st.button("Atjaunot noklusējumu", use_container_width=True):
             for k in _SEC:
                 ss[f"nov_radit_{k}"] = RADITAJI[k]["default"]
@@ -88,6 +89,20 @@ def _iestatijumi() -> list[str]:
 
 def _kol(k: str) -> str:
     return f"{RADITAJI[k]['label']}, {RADITAJI[k]['unit']}"
+
+
+def _tabula(df: pd.DataFrame, formati: dict, kopa_kolonna: str | None = None) -> None:
+    """Tabula latviskā skaitļu formātā: tukšās šūnas "—" (nevis "None"), skaitļi pa labi,
+    KOPĀ rinda (ja kopa_kolonna) treknrakstā."""
+    df = df.copy()
+    for k, f in formati.items():
+        df[k] = df[k].map(f)
+    stils = df.style
+    if kopa_kolonna:
+        stils = stils.apply(lambda r: ["font-weight: 700"] * len(r) if r[kopa_kolonna] == "KOPĀ"
+                            else [""] * len(r), axis=1)
+    st.dataframe(stils, hide_index=True, use_container_width=True,
+                 column_config={k: st.column_config.TextColumn(alignment="right") for k in formati})
 
 
 def render() -> None:
@@ -182,6 +197,9 @@ def render() -> None:
         pa_ipasumiem[n.ipasuma_nosaukums] = pa_ipasumiem.get(n.ipasuma_nosaukums, 0) + r["nogabali"]
     st.caption(" · ".join(f"**{k}**: {v} nog." for k, v in pa_ipasumiem.items()))
 
+    # --- Pa sugām (visi novērtējumi kopā) ---
+    _pa_sugam(novertejumi, detalizeti=bool(ss.get("nov_radit_sugas")))
+
     # --- Pa cirsmām / nogabaliem ---
     st.subheader("Pa nogabaliem")
     ir_cirsmu_nr = any(n.formats == FORMATS_PARDODAMA for n in novertejumi)
@@ -205,33 +223,7 @@ def render() -> None:
 
     formati = {_kol(k): (lambda v, d=RADITAJI[k]["dec"]: fmt(v, d)) for k in tabulas}
     formati["Nog. sk."] = lambda v: fmt(v, 0)
-    stils = df.style.format(formati, na_rep="—").apply(
-        lambda r: ["font-weight: 700"] * len(r) if r["Īpašums"] == "KOPĀ" else [""] * len(r),
-        axis=1)
-    st.dataframe(stils, hide_index=True, use_container_width=True)
-
-    # --- Pa sugām ---
-    if st.session_state.get("nov_radit_sugas"):
-        st.subheader("Pa sugām (visas cirsmas kopā)")
-        sugas = [s for n in novertejumi for s in n.sugas]
-        if sugas:
-            sdf = (pd.DataFrame(sugas).reindex(columns=["suga", *SUGU_SUMMEJAMAS])
-                   .groupby("suga", sort=False)[SUGU_SUMMEJAMAS].sum(min_count=1)
-                   .sort_values("kraja", ascending=False).reset_index())
-            sdf["dala"] = sdf["kraja"] / sdf["kraja"].sum() * 100
-            if sdf["p_malka"].isna().all():
-                sdf = sdf.drop(columns="p_malka")
-            nosaukumi = {"suga": "Suga", "skaits": "Koku skaits", "kraja": "Krāja, m³",
-                         "lietkoksne": "Lietkoksne, m³", "resna": "Resnā", "videja": "Vidējā",
-                         "tieva": "Tievā", "p_malka": "P.malka", "malka": "Malka",
-                         "atlikumi": "Atlikumi", "pardosanai": "Pārdošanai, m³", "dala": "Daļa, %"}
-            sdf = sdf.rename(columns=nosaukumi)
-            sf = {c: (lambda v: fmt(v, 2)) for c in sdf.columns[1:]}
-            sf["Koku skaits"] = lambda v: fmt(v, 0)
-            sf["Daļa, %"] = lambda v: fmt(v, 1)
-            st.dataframe(sdf.style.format(sf, na_rep="—"), hide_index=True, use_container_width=True)
-        else:
-            st.caption("Sugu dati netika nolasīti.")
+    _tabula(df, formati, kopa_kolonna="Īpašums")
 
     csv = df.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
     st.download_button(":material/download: Lejupielādēt CSV", csv,
@@ -250,6 +242,36 @@ def render() -> None:
                           "platiba_ha": v.get("platiba"), "nogabali": len(novertejumi),
                           "datu_avots": "novērtējums"},
             virsraksts="Saglabāt novērtējumu")
+
+
+_SUGU_KOLONNAS = {"suga": "Suga", "skaits": "Koku skaits", "kraja": "Krāja, m³", "lietkoksne": "Lietkoksne, m³",
+                  "resna": "Resnā, m³", "videja": "Vidējā, m³", "tieva": "Tievā, m³", "p_malka": "P.malka, m³",
+                  "malka": "Malka, m³", "atlikumi": "Atlikumi, m³", "pardosanai": "Pārdošanai, m³",
+                  "dala": "Daļa, %"}
+_SUGU_PAMATA = ["suga", "kraja", "lietkoksne", "malka", "pardosanai", "dala"]
+
+
+def _pa_sugam(novertejumi: list[Novertejums], detalizeti: bool) -> None:
+    """Apjoms pa sugām visiem ielādētajiem novērtējumiem kopā (+ KOPĀ rinda)."""
+    st.subheader("Apjoms pa sugām")
+    rindas, bez_sugam = sugu_kopsavilkums(novertejumi)
+    if not rindas:
+        st.caption("Sugu tabulas novērtējumos netika nolasītas.")
+        return
+    kolonnas = list(_SUGU_KOLONNAS) if detalizeti else _SUGU_PAMATA
+    kolonnas = [k for k in kolonnas if k == "suga" or any(r.get(k) is not None for r in rindas)]
+    kopa = {"suga": "KOPĀ", "dala": 100.0 if any(r["dala"] is not None for r in rindas) else None}
+    for k in kolonnas:
+        if k not in kopa:
+            v = [r[k] for r in rindas if r.get(k) is not None]
+            kopa[k] = (sum(v) if k == "skaits" else round(sum(v), 2)) if v else None
+    df = pd.DataFrame([{k: r.get(k) for k in kolonnas} for r in rindas + [kopa]]).rename(columns=_SUGU_KOLONNAS)
+    formati = {_SUGU_KOLONNAS[k]: (lambda v, d=(0 if k == "skaits" else 1 if k == "dala" else 2): fmt(v, d))
+               for k in kolonnas if k != "suga"}
+    _tabula(df, formati, kopa_kolonna="Suga")
+    if bez_sugam:
+        st.warning(f"{bez_sugam} no {len(novertejumi)} novērtējumiem sugu tabula nav nolasīta — "
+                   "to apjoms šajā tabulā nav ieskaitīts.")
 
 
 def _ocr_parbaude(ocr_dok: list[tuple[str, Novertejums]]) -> None:
@@ -341,8 +363,7 @@ def _vertibas_sadala(novertejumi: list[Novertejums]) -> None:
     df = pd.DataFrame(ieraksti)
     if not any(v.mezverte is not None for v in vertibas):     # nav Mežvērtes datu — kolonnas lieki
         df = df.drop(columns=["Mežvērtes vērtība €", "Starpība pret Mežvērti €"])
-    sk = {c_: (lambda x: fmt(x, 2)) for c_ in df.columns if c_ not in ("Īpašums", "Nogabals")}
-    st.dataframe(df.style.format(sk, na_rep="—"), hide_index=True, use_container_width=True)
+    _tabula(df, {c_: (lambda x: fmt(x, 2)) for c_ in df.columns if c_ not in ("Īpašums", "Nogabals")})
     if any(v.mezverte is not None for v in vertibas):
         st.caption("Starpība pret Mežvērti = (ieņēmumi − izdevumi) − Mežvērtes cirsmas vērtība.")
     for n, v in zip(novertejumi, vertibas):

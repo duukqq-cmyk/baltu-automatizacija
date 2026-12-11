@@ -311,3 +311,32 @@ def test_vertiba_pardodama_tieva_sadalita():
     # egles matricā tara 10 %, papīrmalka 20 % -> 1/3 un 2/3
     assert egle["Tara"] == pytest.approx(tieva / 3, abs=0.02)
     assert egle["Papīrmalka"] == pytest.approx(tieva * 2 / 3, abs=0.02)
+
+
+def test_sugu_kopsavilkums_visiem_novertejumiem():
+    from cirsma.novertejums import sugu_kopsavilkums
+    ns = [parse_novertejums_teksts(NOG8, "a.pdf"), parse_novertejums_teksts(NOG5, "b.pdf"),
+          parse_novertejums_teksts(PARD_1, "c.pdf"), parse_novertejums_teksts(PARD_2, "c.pdf")]
+    rindas, bez = sugu_kopsavilkums(ns)
+    assert bez == 0
+    pa = {r["suga"]: r for r in rindas}
+    assert pa["Priede"]["kraja"] == pytest.approx(400.56 + 244.10 + 30.06 + 1.06)
+    assert pa["Egle"]["kraja"] == pytest.approx(300.07 + 71.25 + 165.78 + 4.14)
+    assert pa["Egle"]["pardosanai"] == pytest.approx(262.64 + 60.86 + 142.74 + 3.58)
+    assert pa["Priede"]["skaits"] == 401 + 246 + 87 + 1
+    # Mežvērtes "Baltalksnis" un pārdodamās cirsmas "BAlksnis" — viena suga
+    assert pa["Baltalksnis"]["kraja"] == pytest.approx(0.25 + 101.23 + 31.71)
+    # p_malka ir tikai Mežvērtē — summē tikai to, kas ir
+    assert pa["Priede"]["p_malka"] == pytest.approx(51.31 + 33.01)
+    assert pa["Liepa"]["p_malka"] is None
+    # kopā pa sugām = visu novērtējumu krāja (± dokumentu noapaļojums 0,01 m³ katrā);
+    # sakārtots pēc krājas; daļas = 100 %
+    assert sum(r["kraja"] for r in rindas) == pytest.approx(751.52 + 322.45 + 555.48 + 71.77, abs=0.05)
+    assert [r["kraja"] for r in rindas] == sorted((r["kraja"] for r in rindas), reverse=True)
+    assert sum(r["dala"] for r in rindas) == pytest.approx(100, abs=0.2)
+
+
+def test_sugu_kopsavilkums_bez_sugu_tabulas():
+    from cirsma.novertejums import Novertejums, sugu_kopsavilkums
+    rindas, bez = sugu_kopsavilkums([parse_novertejums_teksts(NOG5, "a.pdf"), Novertejums(fails="x.jpg")])
+    assert bez == 1 and [r["suga"] for r in rindas] == ["Priede", "Egle", "Bērzs"]

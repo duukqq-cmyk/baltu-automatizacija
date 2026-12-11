@@ -71,8 +71,11 @@ pārbaudi nolasīto* blakus attēlam var izlabot galveni (platība, nogabali, kv
 Rokrakstu (piem., ar roku ierakstītu platību) OCR nenolasa droši — to pārbauda cilvēks.
 Formātu atpazīst automātiski: **Mežvērte** (viens nogabals, ar € vērtībām) vai **pārdodamās cirsmas**
 ("Pārdod. cirsmas nr.", daudz cirsmu vienā PDF pa lapām, cirsmā var būt vairāki nogabali, tikai m³). Pēc noklusējuma rāda **nogabalu skaitu un platību**;
-ar ⚙️ var ieslēgt vērtības (kopā / cirsmas / biomasas, €/ha, €/m³), krājas, sortimentus, koku skaitu
-un sadalījumu pa sugām. **Vērtība pēc sortimentiem**: uzmērītie kubi (Resnā/Vidējā/Tievā/P.malka/Malka)
+ar ⚙️ var ieslēgt vērtības (kopā / cirsmas / biomasas, €/ha, €/m³), krājas, sortimentus un koku skaitu.
+**Apjoms pa sugām** vienmēr redzams — visu ielādēto novērtējumu kubi saskaitīti katrai sugai (krāja,
+lietkoksne, malka, pārdošanai, daļa %, KOPĀ rinda); ar ⚙️ var pievienot koku skaitu un sortimentu
+grupas (resnā / vidējā / tievā, p. malka, atlikumi). Ja kādam novērtējumam sugu tabula nav nolasīta,
+lietotne to pasaka. **Vērtība pēc sortimentiem**: uzmērītie kubi (Resnā/Vidējā/Tievā/P.malka/Malka)
 → sortimenti × Cenrāža cenas − izdevumi − peļņas rezerve, salīdzinājums ar Mežvērtes vērtību. Brīdina par dublikātiem un nesakrītošām PDF kontrolsummām; CSV eksports.
 
 ## 📝 Līgumi — sagatavošana no formas

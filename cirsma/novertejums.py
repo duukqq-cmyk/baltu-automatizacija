@@ -937,6 +937,34 @@ def kopsummas(rindas: list[dict]) -> dict:
     return kop
 
 
+def sugu_kopsavilkums(novertejumi: list[Novertejums]) -> tuple[list[dict], int]:
+    """Apjomi pa sugām visiem novērtējumiem kopā, sakārtoti pēc krājas (lielākā vispirms).
+
+    Katrai sugai — SUGU_SUMMEJAMAS summas (None, ja nevienā novērtējumā nav šī lauka) un "dala" —
+    sugas krājas daļa no kopējās krājas, %. Otrā vērtība — cik novērtējumiem sugu tabula nav
+    nolasīta (to apjoms pa sugām nav ieskaitīts).
+    """
+    kop: dict[str, dict] = {}
+    bez_sugam = 0
+    for n in novertejumi:
+        if not n.sugas:
+            bez_sugam += 1
+            continue
+        for s in n.sugas:
+            r = kop.setdefault(s["suga"], {"suga": s["suga"], **dict.fromkeys(SUGU_SUMMEJAMAS)})
+            for k in SUGU_SUMMEJAMAS:
+                if s.get(k) is not None:
+                    r[k] = (r[k] or 0) + s[k]
+    rindas = sorted(kop.values(), key=lambda r: -(r["kraja"] or 0))
+    kraja_kopa = sum(r["kraja"] or 0 for r in rindas)
+    for r in rindas:
+        for k in SUGU_SUMMEJAMAS:
+            if r[k] is not None:
+                r[k] = int(r[k]) if k == "skaits" else round(r[k], 2)
+        r["dala"] = round(r["kraja"] / kraja_kopa * 100, 1) if r["kraja"] is not None and kraja_kopa else None
+    return rindas, bez_sugam
+
+
 def dublikati(novertejumi: list[Novertejums]) -> list[str]:
     """Nogabali, kas parādās vairāk nekā vienā cirsmā (tā paša īpašuma un kvartāla)."""
     redzeti: dict[tuple, str] = {}
