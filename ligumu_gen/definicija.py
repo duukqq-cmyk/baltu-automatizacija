@@ -43,6 +43,10 @@ NOSACIJUMI = {
     "taksacija": "ja taksācija jāpārtaisa",
     "bez_taksacijas": "ja taksācija nav jāpārtaisa",
     "ar_rokas_naudu": "pārdevējam ir rokas nauda",
+    "viens_ipasums": "līgumā ir viens īpašums",
+    "vairaki_ipasumi": "līgumā ir vairāki īpašumi",
+    "viens_ipasnieks": "viens pārdevējs",
+    "kopipasums": "vairāki pārdevēji (kopīpašums)",
     "bez_rokas_naudas": "pārdevējam nav rokas naudas",
 }
 
@@ -54,6 +58,8 @@ LAUKU_APRAKSTI = {
     "pagasts": "Pagasts", "novads": "Novads", "kadastra_nr": "Īpašuma kadastra Nr.",
     "zg_pagasts": "Zemesgrāmatas pagasts", "zg_nodalijums": "Zemesgrāmatas nodalījuma Nr.",
     "virsmeznieciba": "Virsmežniecība", "nodala": "Virsmežniecības nodaļa",
+    "ip_nosaukums": "Īpašuma nosaukums (vairāki īpašumi)", "ip_pagasts": "Īpašuma pagasts (vairāki īpašumi)",
+    "ip_novads": "Īpašuma novads (vairāki īpašumi)", "ip_kadastra_nr": "Īpašuma kadastra Nr. (vairāki īpašumi)",
     "apliecinajumi": "Apliecinājumi (datums + Nr., sagatavots automātiski)",
     "summa": "Pirkuma summa EUR (12 345,00)", "summa_vardiem": "Pirkuma summa vārdiem",
     "termins": "Samaksas termiņš darba dienās", "termins_vardiem": "Termiņš vārdiem",
@@ -86,11 +92,14 @@ LAUKU_APRAKSTI = {
 # Punkta "tips":  ""        — parasts punkts
 #                 "samaksa" — zem punkta automātiski 2.2.1., 2.2.2. … (pēc pārdevējiem un priekšlīguma)
 #                 "kontakti"— zem punkta pārstāvju rindas (Pircēja pārstāvis, katrs Pārdevējs)
+_STD = "Standarta"
+
 CIRSMAS_PIRKUMS: dict = {
     "id": "cirsmas_pirkums",
     "nosaukums": "Cirsmas pirkuma līgums",
     "sagatave": "cirsmas_pirkuma_ligums.docx",
     "faila_prefikss": "Cirsmas_pirkuma_ligums",
+    "versija": 2,
     "mape": "Cirsmas pirkuma līgumi",
     "apliecinajumi": True,         # apliecinājumu PDF = 1. pielikums, apliecinājumu tabula formā
     "akts_un_izzina": True,        # iepirkuma akts + izziņa fiziskām personām
@@ -103,22 +112,23 @@ CIRSMAS_PIRKUMS: dict = {
         "parstavis_juridiska": "ko pārstāv {parstavja_amats} {parstavis}, kas rīkojas uz {parstavja_pamats} pamata",
         "pardevejs_beigas": ", turpmāk – **Pārdevējs**, no vienas puses, un",
         "pardeveji_beigas": ", turpmāk kopā – **Pārdevēji**, no vienas puses, un",
+        "pardeveja_nr": ", turpmāk – **Pārdevējs Nr.{pardeveja_nr}**",
         "pircejs": "**{f_nosaukums}**, vienotais reģistrācijas Nr.{f_reg_nr}, turpmāk – **Pircējs**, "
                    "juridiskā adrese: {f_adrese}, {parstavja_teksts}, no otras puses, turpmāk kopā – "
                    "Puses, noslēdz šādu līgumu:",
     },
     "samaksa": {
         "pardeveja_virsraksts": "{vards}, {identifikators}:",
-        "rokas_nauda": "**{rokas_nauda} EUR** ({rokas_nauda_vardiem}) ir samaksājis {Pārdevējam} saskaņā "
-                       "ar {prieksliguma_datums}. Cirsmas pirkuma līguma priekšlīgumu kā Rokas naudu uz "
+        "rokas_nauda": "**{rokas_nauda} EUR** ({rokas_nauda_vardiem}){sadalijums_rokas} ir samaksājis {Pārdevējam} saskaņā "
+                       "ar {prieksliguma_datums}. {Cirsmas} pirkuma līguma priekšlīgumu kā Rokas naudu uz "
                        "{Pārdevēja} {banka} norēķinu kontu Nr. {konts};",
-        "atlikums_pec_rokas": "**{atlikums} EUR** ({atlikums_vardiem}) {termins_vardiem} ({termins}) darba "
+        "atlikums_pec_rokas": "**{atlikums} EUR** ({atlikums_vardiem}){sadalijums_atlikums} {termins_vardiem} ({termins}) darba "
                               "dienu laikā pēc šī līguma noslēgšanas pārskaita uz {Pārdevēja} "
                               "{rokas_punkts}.punktā norādīto norēķinu kontu.",
-        "atlikums": "**{atlikums} EUR** ({atlikums_vardiem}) {termins_vardiem} ({termins}) darba dienu "
+        "atlikums": "**{atlikums} EUR** ({atlikums_vardiem}){sadalijums_atlikums} {termins_vardiem} ({termins}) darba dienu "
                     "laikā pēc šī līguma noslēgšanas pārskaita uz {Pārdevēja} {banka} norēķinu kontu "
                     "Nr. {konts};",
-        "iin": "**{iin} EUR** ({iin_vardiem}) kā iedzīvotāju ienākumu nodokli iemaksā valsts budžetā "
+        "iin": "**{iin} EUR** ({iin_vardiem}){sadalijums_iin} kā iedzīvotāju ienākumu nodokli iemaksā valsts budžetā "
                "normatīvajos aktos noteiktajā kārtībā.",
     },
     "kontakti": {
@@ -127,28 +137,44 @@ CIRSMAS_PIRKUMS: dict = {
     },
     "sadalas": [
         {"id": "prieksmets", "virsraksts": "Līguma priekšmets", "punkti": [
-            {"id": "pardod", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "{Pārdevējs} pārdod Pircējam un Pircējs pērk {no Pārdevēja} augoša meža izstrādes tiesības "
-                "{Pārdevējam} piederošā nekustamā īpašuma, kura nosaukums ir **“{ipasuma_nosaukums}”**, kas "
-                "atrodas {pagasts} **pagastā**, {novads} **novadā**, kadastra **Nr.** {kadastra_nr}, "
-                "turpmāk – Nekustamais īpašums:"}]},
-            {"id": "zemesgramata", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "{Pārdevēja} īpašuma tiesība uz Nekustamo īpašumu ir nostiprināta {zg_pagasts} pagasta "
-                "zemesgrāmatas nodalījumā Nr. {zg_nodalijums}."}]},
+            {"id": "pardod", "varianti": [
+                {"nosaukums": "Viens īpašums", "nosacijums": "viens_ipasums", "teksts":
+                    "{Pārdevējs} pārdod Pircējam un Pircējs pērk {no Pārdevēja} augoša meža izstrādes tiesības "
+                    "{Pārdevējam} piederošā nekustamā īpašuma, kura nosaukums ir **“{ipasuma_nosaukums}”**, kas "
+                    "atrodas {pagasts} **pagastā**, {novads} **novadā**, kadastra **Nr.** {kadastra_nr}, "
+                    "turpmāk – Nekustamais īpašums:"},
+                {"nosaukums": "Vairāki īpašumi", "nosacijums": "vairaki_ipasumi", "teksts":
+                    "{Pārdevējs} pārdod Pircējam un Pircējs pērk {no Pārdevēja} augoša meža izstrādes tiesības "
+                    "{Pārdevējam} piederošajos nekustamajos īpašumos:"},
+            ]},
+            {"id": "zemesgramata", "varianti": [
+                {"nosaukums": "Viens īpašnieks", "nosacijums": "viens_ipasnieks", "teksts": "{zg_teksts}"},
+                {"nosaukums": "Kopīpašums", "nosacijums": "kopipasums", "teksts":
+                    "{Pārdevējam} uz kopīpašuma tiesību pamata pieder {ipasumu_nosaukumi}, {dalas_teksts}. "
+                    "{zg_teksts}"},
+            ]},
             {"id": "apliecinajumi", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "{Pārdevēja} ciršanas tiesības apliecina {virsmeznieciba} virsmežniecības, {nodala} nodaļas "
                 "{apliecinajumi} koku ciršanai, turpmāk – Apliecinājumi, kuru kopijas ir šī līguma "
                 "1. pielikums."}]},
             {"id": "garantija", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "{Pārdevējs} garantē, ka šī līguma noslēgšanas brīdī Nekustamais īpašums un Cirsma nav "
+                "{Pārdevējs} garantē, ka šī līguma noslēgšanas brīdī {Nekustamais īpašums} un {Cirsma} nav "
                 "nevienam citam atsavināti, nav ieķīlāti un nav apgrūtināti ar parādiem un par tiem "
                 "nepastāv strīds."}]},
         ]},
         {"id": "samaksa", "virsraksts": "Pirkuma summa un samaksas kārtība", "punkti": [
-            {"id": "summa", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Saskaņā ar Pušu vienošanos **līguma summa** par augoša meža izstrādes tiesībām un Cirsmā "
-                "iegūtajiem kokmateriāliem tiek noteikta **{summa} EUR** ({summa_vardiem}), turpmāk – "
-                "Pirkuma summa."}]},
+            {"id": "summa", "apaks": "pa_cirsmam", "varianti": [
+                {"nosaukums": "Viens īpašums", "nosacijums": "viens_ipasums", "teksts":
+                    "Saskaņā ar Pušu vienošanos **līguma summa** par augoša meža izstrādes tiesībām un Cirsmā "
+                    "iegūtajiem kokmateriāliem tiek noteikta **{summa} EUR** ({summa_vardiem}), turpmāk – "
+                    "Pirkuma summa."},
+                {"nosaukums": "Vairāki īpašumi", "nosacijums": "vairaki_ipasumi", "teksts":
+                    "Saskaņā ar Pušu vienošanos **līguma summa** par augoša meža izstrādes tiesībām un Cirsmās "
+                    "iegūtajiem kokmateriāliem tiek noteikta **{summa} EUR** ({summa_vardiem}), turpmāk kopā – "
+                    "Pirkuma summa, un to veido:"},
+            ]},
+            {"id": "sadalijums", "nosacijums": "kopipasums", "apaks": "pa_pardevejiem", "varianti": [
+                {"nosaukums": _STD, "teksts": "{sadalijuma_teksts}"}]},
             {"id": "kartiba", "tips": "samaksa", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "Pirkuma summu Pircējs samaksā šādā kārtībā:"}]},
             {"id": "vertiba", "varianti": [{"nosaukums": "Standarta", "teksts":
@@ -158,20 +184,20 @@ CIRSMAS_PIRKUMS: dict = {
         ]},
         {"id": "citi", "virsraksts": "Citi noteikumi", "punkti": [
             {"id": "stavoklis", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Pircējs apliecina, ka viņam ir zināms Cirsmas faktiskais stāvoklis un tas neizvirzīs "
-                "{pret Pārdevēju} nekādas pretenzijas sakarā ar Cirsmai piemītošajiem apslēptajiem "
+                "Pircējs apliecina, ka viņam ir zināms {Cirsmas} faktiskais stāvoklis un tas neizvirzīs "
+                "{pret Pārdevēju} nekādas pretenzijas sakarā ar {Cirsmai} piemītošajiem apslēptajiem "
                 "trūkumiem."}]},
             {"id": "tiesibas", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "Pirkuma summas samaksas brīdī Pircējs iegūst neierobežotas augošu koku izstrādes tiesības "
-                "Cirsmā un īpašuma tiesības uz izstrādātajiem kokiem saskaņā ar Cirsmas ciršanas "
+                "{Cirsmā} un īpašuma tiesības uz izstrādātajiem kokiem saskaņā ar {Cirsmas} ciršanas "
                 "Apliecinājumiem."}]},
             {"id": "tresas_personas", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Cirsmas izstrādes darbu veikšanai Pircējs ir tiesīgs pieaicināt trešās personas."}]},
+                "{Cirsmas} izstrādes darbu veikšanai Pircējs ir tiesīgs pieaicināt trešās personas."}]},
             {"id": "likumi", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "Pircējam ir pienākums, izstrādājot Cirsmas, ievērot Latvijas Republikas spēkā esošos "
                 "likumus, noteikumus un normatīvos aktus."}]},
             {"id": "termins", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Pircējs apņemas izstrādāt Cirsmu maksimāli ātrā termiņā."}]},
+                "Pircējs apņemas izstrādāt {Cirsmu} maksimāli ātrā termiņā."}]},
             {"id": "krautuves", "varianti": [
                 {"nosaukums": "Pārdevējs saskaņo", "teksts":
                     "{Pārdevējs} apņemas nodrošināt, ka pirms mežizstrādes darbu uzsākšanas tiek saskaņotas "
@@ -189,23 +215,23 @@ CIRSMAS_PIRKUMS: dict = {
             ]},
             {"id": "pasakumi", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "{Pārdevējs} apņemas veikt visus nepieciešamos pasākumus, lai nodrošinātu Pircēja tiesības "
-                "veikt Cirsmas izstrādi, t.sk., pagarināt ciršanas apliecinājumus, ja tas nepieciešams."}]},
+                "veikt {Cirsmas} izstrādi, t.sk., pagarināt ciršanas apliecinājumus, ja tas nepieciešams."}]},
             {"id": "atsavinasana", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "{Pārdevējam} līdz šī līguma darbības beigām nav tiesību bez Pircēja rakstiskas piekrišanas "
-                "Nekustamo īpašumu vai tā daļu dāvināt, atsavināt (pilnībā vai daļēji) vai apgrūtināt ar "
+                "{Nekustamo īpašumu} vai tā daļu dāvināt, atsavināt (pilnībā vai daļēji) vai apgrūtināt ar "
                 "lietu tiesībām."}]},
             {"id": "atbildiba", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Pircējs uzņemas pilnu Civiltiesisko atbildību par iespējamo kaitējumu nodarīšanu Cirsmas "
+                "Pircējs uzņemas pilnu Civiltiesisko atbildību par iespējamo kaitējumu nodarīšanu {Cirsmas} "
                 "izstrādes laikā."}]},
             {"id": "zaudejumi", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "Par šajā līgumā augstāk uzņemto saistību pārkāpumu, kas Pircējam padara neiespējamu vai "
                 "apgrūtina šajā līgumā norādīto kokmateriālu sagatavošanu, transportēšanu vai citas ar to "
                 "saistītās darbības, {Pārdevējs} apņemas maksāt Pircējam radušos zaudējumus."}]},
             {"id": "mezsaimnieciba", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "Par mežsaimnieciskajiem darbiem pēc mežizstrādes darbu pabeigšanas Cirsmā LR normatīvajos "
+                "Par mežsaimnieciskajiem darbiem pēc mežizstrādes darbu pabeigšanas {Cirsmā} LR normatīvajos "
                 "aktos noteiktajā kārtībā ir {atbildīgs|atbildīgi} {Pārdevējs}."}]},
             {"id": "uzglabasana", "varianti": [{"nosaukums": "Standarta", "teksts":
-                "{Pārdevējs} piekrīt, ka Pircējs kokmateriālus uzglabā Nekustamajā īpašumā līdz Cirsmas "
+                "{Pārdevējs} piekrīt, ka Pircējs kokmateriālus uzglabā {Nekustamajā īpašumā} līdz {Cirsmas} "
                 "pilnīgai izstrādei."}]},
             {"id": "sakopsana", "varianti": [{"nosaukums": "Standarta", "teksts":
                 "Pircējs apņemas pēc Cirsmu izstrādes un kokmateriālu izvešanas pabeigšanas informēt par to "
@@ -253,8 +279,6 @@ CIRSMAS_PIRKUMS: dict = {
     ],
 }
 
-_STD = "Standarta"
-
 
 def _no_pirkuma(pid: str) -> dict:
     return copy.deepcopy(next(p for sd in CIRSMAS_PIRKUMS["sadalas"] for p in sd["punkti"] if p["id"] == pid))
@@ -269,6 +293,7 @@ CIRSMAS_PRIEKSLIGUMS: dict = {
     "nosaukums": "Cirsmas pirkuma līguma priekšlīgums",
     "sagatave": "cirsmas_prieksligums.docx",
     "faila_prefikss": "Cirsmas_prieksligums",
+    "versija": 2,
     "mape": "Cirsmas priekšlīgumi",
     "datums_lokativa": True,       # "2026.gada 8.decembrī"
     "rokas_nauda_vienmer": True,   # rokas nauda tiek maksāta pēc priekšlīguma
@@ -277,61 +302,81 @@ CIRSMAS_PRIEKSLIGUMS: dict = {
     "cirtes_veidi": "cirtes_veidi_prieksligums",
     "ievads": copy.deepcopy(CIRSMAS_PIRKUMS["ievads"]),
     "samaksa": {"pardeveja_prefikss": "**{vards}**: "},   # vairākiem pārdevējiem maksājumu punktos
-    "teksti": {"pec_tabulas": "**Piezīme:** Pēc iestigošanas Cirsmas platība var mainīties 10 % robežās, savukārt "
+    "teksti": {"pec_tabulas": "**Piezīme:** Pēc iestigošanas {Cirsmas} platība var mainīties 10 % robežās, savukārt "
                               "cirtes veids un nogabalu numerācija var tikt precizēta cirsmu sagatavošanas procesā."},
     "kontakti": copy.deepcopy(CIRSMAS_PIRKUMS["kontakti"]),
     "sadalas": [
         {"id": "prieksmets", "virsraksts": "Līguma priekšmets", "punkti": [
-            _p("pardod", "{Pārdevējs} apņemas pārdot un nodot Pircējam izstrādei un Pircējs apņemas nopirkt un "
-                         "pieņemt {no Pārdevēja} augoša meža izstrādes tiesības {Pārdevējam} piederošā nekustamā "
-                         "īpašuma, kura nosaukums ir: **”{ipasuma_nosaukums}”, {pagasts} pag., {novads} nov.**, "
-                         "kadastra Nr. **{kadastra_nr}**, turpmāk – Nekustamais īpašums. Puses vienojas par augoša "
-                         "meža izstrādes tiesībām Nekustamajā īpašumā šādi:"),
-            _p("zemesgramata", "{Pārdevēja} īpašuma tiesība uz Nekustamo īpašumu ir nostiprināta {zg_pagasts} "
-                               "pagasta zemesgrāmatas nodalījumā Nr. {zg_nodalijums}."),
+            {"id": "pardod", "varianti": [
+                {"nosaukums": "Viens īpašums", "nosacijums": "viens_ipasums", "teksts":
+                    "{Pārdevējs} apņemas pārdot un nodot Pircējam izstrādei un Pircējs apņemas nopirkt un "
+                    "pieņemt {no Pārdevēja} augoša meža izstrādes tiesības {Pārdevējam} piederošā nekustamā "
+                    "īpašuma, kura nosaukums ir: **”{ipasuma_nosaukums}”, {pagasts} pag., {novads} nov.**, "
+                    "kadastra Nr. **{kadastra_nr}**, turpmāk – Nekustamais īpašums. Puses vienojas par augoša "
+                    "meža izstrādes tiesībām Nekustamajā īpašumā šādi:"},
+                {"nosaukums": "Vairāki īpašumi", "nosacijums": "vairaki_ipasumi", "teksts":
+                    "{Pārdevējs} apņemas pārdot un nodot Pircējam izstrādei un Pircējs apņemas nopirkt un "
+                    "pieņemt {no Pārdevēja} augoša meža izstrādes tiesības {Pārdevējam} piederošajos "
+                    "nekustamajos īpašumos:"},
+            ]},
+            {"id": "zemesgramata", "varianti": [
+                {"nosaukums": "Viens īpašnieks", "nosacijums": "viens_ipasnieks", "teksts": "{zg_teksts}"},
+                {"nosaukums": "Kopīpašums", "nosacijums": "kopipasums", "teksts":
+                    "{Pārdevējam} uz kopīpašuma tiesību pamata pieder {ipasumu_nosaukumi}, {dalas_teksts}. "
+                    "{zg_teksts}"},
+            ]},
             _p("stavoklis", "Augošs mežs tiek pārdots Pircējam tādā stāvoklī, kādā tas atrodas šī līguma "
-                            "noslēgšanas dienā. Pircējam šis stāvoklis ir zināms un viņš piekrīt pirkt Cirsmu tāda, "
-                            "kāda tā ir."),
-            _p("garantija", "{Pārdevējs} garantē, ka šī līguma noslēgšanas brīdī Nekustamais īpašums un Cirsma "
+                            "noslēgšanas dienā. Pircējam šis stāvoklis ir zināms un viņš piekrīt pirkt {Cirsmu} "
+                            "{ip:tāda, kāda tā|tādas, kādas tās} ir."),
+            _p("garantija", "{Pārdevējs} garantē, ka šī līguma noslēgšanas brīdī {Nekustamais īpašums} un {Cirsma} "
                             "nav nevienam citam atsavināti, nav ieķīlāti un nav apgrūtināti ar parādiem."),
             {"id": "apliecinajumi", "varianti": [
                 {"nosaukums": "Pārdevējs pasūta", "nosacijums": "bez_taksacijas", "teksts":
                     "{Pārdevējs}, sadarbojoties ar Pircēju, apņemas divu (2) mēnešu laikā pēc šī līguma "
-                    "noslēgšanas pasūtīt un izņemt Cirsmas ciršanas apliecinājumus. Ar ciršanas apliecinājumu "
+                    "noslēgšanas pasūtīt un izņemt {Cirsmas} ciršanas apliecinājumus. Ar ciršanas apliecinājumu "
                     "sagatavošanu saistītās izmaksas apmaksā Pircējs."},
                 {"nosaukums": "Pircējs pasūta, taksācija", "nosacijums": "taksacija", "teksts":
                     "Pircējs, sadarbojoties {ar Pārdevēju}, apņemas divu (2) mēnešu laikā pēc šī līguma "
                     "noslēgšanas pasūtīt un saņemt ciršanas apliecinājumus. Puses vienojas, ka {Pārdevējs} "
-                    "piekrīt meža inventarizācijas datu aktualizēšanai, kas nepieciešama plānotās Cirsmas "
+                    "piekrīt meža inventarizācijas datu aktualizēšanai, kas nepieciešama {ip:plānotās Cirsmas|plānoto Cirsmu} "
                     "veikšanai, un Pircējs nodrošina tās sagatavošanu pirms ciršanas apliecinājumu saņemšanas. "
                     "Ar ciršanas apliecinājumu sagatavošanu saistītās izmaksas apmaksā Pircējs."},
             ]},
-            _p("pirkuma_ligums", "Puses apņemas noslēgt Cirsmas pirkuma līgumu piecu (5) darba dienu laikā pēc "
-                                 "{nr:apliecinajumi}. punktā minēto Cirsmas ciršanas apliecinājumu saņemšanas."),
+            _p("pirkuma_ligums", "Puses apņemas noslēgt {Cirsmas} pirkuma līgumu piecu (5) darba dienu laikā pēc "
+                                 "{nr:apliecinajumi}. punktā minēto {Cirsmas} ciršanas apliecinājumu saņemšanas."),
         ]},
         {"id": "samaksa", "virsraksts": "Pirkuma summa un samaksas kārtība", "punkti": [
-            _p("summa", "Saskaņā ar Pušu vienošanos **līguma summa** par Cirsmas izstrādes tiesībām un izstrādē "
-                        "iegūtajiem kokmateriāliem tiek noteikta **{summa} EUR** ({summa_vardiem}), turpmāk – "
-                        "Pirkuma summa."),
-            _p("rokas_nauda", "Cirsmas pirkuma līguma noslēgšanas nodrošināšanai, pēc šī līguma noslēgšanas "
+            {"id": "summa", "apaks": "pa_cirsmam", "varianti": [
+                {"nosaukums": "Viens īpašums", "nosacijums": "viens_ipasums", "teksts":
+                    "Saskaņā ar Pušu vienošanos **līguma summa** par Cirsmas izstrādes tiesībām un izstrādē "
+                    "iegūtajiem kokmateriāliem tiek noteikta **{summa} EUR** ({summa_vardiem}), turpmāk – "
+                    "Pirkuma summa."},
+                {"nosaukums": "Vairāki īpašumi", "nosacijums": "vairaki_ipasumi", "teksts":
+                    "Saskaņā ar Pušu vienošanos **līguma summa** par izstrādes tiesībām un izstrādē iegūtajiem "
+                    "kokmateriāliem tiek noteikta **{summa} EUR** ({summa_vardiem}), turpmāk kopā – Pirkuma "
+                    "summa, un to veido:"},
+            ]},
+            {"id": "sadalijums", "nosacijums": "kopipasums", "apaks": "pa_pardevejiem", "varianti": [
+                {"nosaukums": _STD, "teksts": "{sadalijuma_teksts}"}]},
+            _p("rokas_nauda", "{Cirsmas} pirkuma līguma noslēgšanas nodrošināšanai, pēc šī līguma noslēgšanas "
                               "{rokas_termins_vardiem} ({rokas_termins}) darba dienu laikā Pircējs apņemas samaksāt "
-                              "Pirkuma summas daļu kā **Rokas naudu {rokas_nauda} EUR** ({rokas_nauda_vardiem}), "
+                              "Pirkuma summas daļu kā **Rokas naudu {rokas_nauda} EUR** ({rokas_nauda_vardiem}){sadalijums_rokas}, "
                               "veicot maksājumu uz {Pārdevēja} norēķinu kontu {banka} Nr. {konts}.",
                tips="maksajums", maksajums="rokas_nauda"),
             {"id": "atlikums", "tips": "maksajums", "maksajums": "atlikums", "varianti": [
                 {"nosaukums": "Pēc rokas naudas", "nosacijums": "ar_rokas_naudu", "teksts":
-                    "Pirkuma summas daļu {atlikums} EUR ({atlikums_vardiem}) apmērā Pircējs samaksās "
-                    "{termins_vardiem} ({termins}) darba dienu laikā pēc Cirsmas pirkuma līguma noslēgšanas, "
+                    "Pirkuma summas daļu {atlikums} EUR ({atlikums_vardiem}) apmērā{sadalijums_atlikums} Pircējs samaksās "
+                    "{termins_vardiem} ({termins}) darba dienu laikā pēc {Cirsmas} pirkuma līguma noslēgšanas, "
                     "ieskaitot {rokas_punkts}.punktā norādītajā {Pārdevēja} kontā."},
                 {"nosaukums": "Bez rokas naudas", "nosacijums": "bez_rokas_naudas", "teksts":
-                    "Pirkuma summas daļu {atlikums} EUR ({atlikums_vardiem}) apmērā Pircējs samaksās "
-                    "{termins_vardiem} ({termins}) darba dienu laikā pēc Cirsmas pirkuma līguma noslēgšanas, "
+                    "Pirkuma summas daļu {atlikums} EUR ({atlikums_vardiem}) apmērā{sadalijums_atlikums} Pircējs samaksās "
+                    "{termins_vardiem} ({termins}) darba dienu laikā pēc {Cirsmas} pirkuma līguma noslēgšanas, "
                     "ieskaitot {Pārdevēja} {banka} norēķinu kontā Nr. {konts}."},
             ]},
-            _p("iin", "Pirkuma summas daļu {iin} EUR ({iin_vardiem}) apmērā Pircējs apņemas kā iedzīvotāju "
+            _p("iin", "Pirkuma summas daļu {iin} EUR ({iin_vardiem}) apmērā{sadalijums_iin} Pircējs apņemas kā iedzīvotāju "
                       "ienākuma nodokli iemaksāt valsts budžetā normatīvajos aktos noteiktajā kārtībā.",
                tips="maksajums", maksajums="iin"),
-            _p("vertiba", "Puses apliecina, ka labi apzinās Cirsmas vērtību, un atsakās celt prasību par šī līguma "
+            _p("vertiba", "Puses apliecina, ka labi apzinās {Cirsmas} vērtību, un atsakās celt prasību par šī līguma "
                           "atcelšanu vai Pirkuma summas maiņu nesamērīgu zaudējumu dēļ, saskaņā ar LR Civillikuma "
                           "2042. - 2046.pantiem."),
             _p("rokas_neizpilde", "Ja Rokas nauda netiek samaksāta piecu (5) darba dienu laikā pēc samaksas "
@@ -346,14 +391,14 @@ CIRSMAS_PRIEKSLIGUMS: dict = {
                             "atlīdzina otrai Pusei Līguma neizpildes rezultātā radušos zaudējumus."),
         ]},
         {"id": "citi", "virsraksts": "Citi noteikumi", "punkti": [
-            _p("stavoklis_zinams", "Pircējs apliecina, ka Pircējam ir zināms Cirsmas faktiskais stāvoklis un tas "
-                                   "neizvirzīs {pret Pārdevēju} nekādas pretenzijas sakarā ar Cirsmai "
+            _p("stavoklis_zinams", "Pircējs apliecina, ka Pircējam ir zināms {Cirsmas} faktiskais stāvoklis un tas "
+                                   "neizvirzīs {pret Pārdevēju} nekādas pretenzijas sakarā ar {Cirsmai} "
                                    "piemītošajiem apslēptajiem trūkumiem."),
-            _p("riciba", "Pēc visas Pirkuma summas samaksas Pircējam ir tiesības rīkoties ar Cirsmu pēc saviem "
-                         "ieskatiem, t.sk., pieaicināt trešās personas Cirsmas izstrādei."),
-            _p("likumi", "Pircējam ir pienākums, izstrādājot Cirsmu, ievērot Latvijas Republikas spēkā esošos "
+            _p("riciba", "Pēc visas Pirkuma summas samaksas Pircējam ir tiesības rīkoties {ar Cirsmu} pēc saviem "
+                         "ieskatiem, t.sk., pieaicināt trešās personas {Cirsmas} izstrādei."),
+            _p("likumi", "Pircējam ir pienākums, izstrādājot {Cirsmu}, ievērot Latvijas Republikas spēkā esošos "
                          "likumus, noteikumus un normatīvos aktus."),
-            _p("termins", "Pircējs apņemas izstrādāt Cirsmu maksimāli ātrā termiņā."),
+            _p("termins", "Pircējs apņemas izstrādāt {Cirsmu} maksimāli ātrā termiņā."),
             {"id": "krautuves", "varianti": [
                 {"nosaukums": "Pārdevējs nodrošina", "teksts":
                     "{Pārdevējs} apņemas nodrošināt kokmateriālu pievešanas ceļus un plānoto krautuves vietu visā "
@@ -365,25 +410,25 @@ CIRSMAS_PRIEKSLIGUMS: dict = {
                     "sastāvdaļa un ir šī līguma 1. pielikums."},
             ]},
             _p("pasakumi", "{Pārdevējs} apņemas veikt visus nepieciešamos pasākumus, lai nodrošinātu Pircēja "
-                           "tiesības veikt Cirsmas izstrādi, t.sk., pagarināt ciršanas apliecinājumus, ja tas "
+                           "tiesības veikt {Cirsmas} izstrādi, t.sk., pagarināt ciršanas apliecinājumus, ja tas "
                            "nepieciešams."),
-            _p("atsavinasana", "{Pārdevējam} līdz Cirsmas pirkuma līguma darbības beigām nav tiesību bez Pircēja "
-                               "rakstiskas piekrišanas Nekustamo īpašumu vai tā daļu dāvināt, atsavināt (pilnībā vai "
+            _p("atsavinasana", "{Pārdevējam} līdz {Cirsmas} pirkuma līguma darbības beigām nav tiesību bez Pircēja "
+                               "rakstiskas piekrišanas {Nekustamo īpašumu} vai tā daļu dāvināt, atsavināt (pilnībā vai "
                                "daļēji) vai apgrūtināt ar lietu tiesībām."),
             _p("atbildiba", "Pircējs uzņemas pilnu civiltiesisko atbildību par iespējamo kaitējumu nodarīšanu "
                             "mežizstrādes darbu laikā."),
             _p("zaudejumi", "Par augstāk uzņemto saistību pārkāpumu, kas Pircējam padara neiespējamu vai apgrūtina "
                             "šajā līgumā norādīto kokmateriālu sagatavošanu, transportēšanu vai citas ar to saistītās "
                             "darbības, {Pārdevējs} apņemas maksāt Pircējam radušos zaudējumus."),
-            _p("mezsaimnieciba", "Par mežsaimnieciskajiem darbiem pēc mežizstrādes darbu pabeigšanas Cirsmā LR "
+            _p("mezsaimnieciba", "Par mežsaimnieciskajiem darbiem pēc mežizstrādes darbu pabeigšanas {Cirsmā} LR "
                                  "normatīvajos aktos noteiktajā kārtībā ir {atbildīgs|atbildīgi} {Pārdevējs}."),
-            _p("uzglabasana", "{Pārdevējs} piekrīt, ka Pircējs kokmateriālus uzglabā Nekustamajā īpašumā līdz "
-                              "Cirsmas pilnīgai izstrādei."),
+            _p("uzglabasana", "{Pārdevējs} piekrīt, ka Pircējs kokmateriālus uzglabā {Nekustamajā īpašumā} līdz "
+                              "{Cirsmas} pilnīgai izstrādei."),
             _p("sakopsana", _no_pirkuma("sakopsana")["varianti"][0]["teksts"]),
             _p("personas_dati", _no_pirkuma("personas_dati")["varianti"][0]["teksts"]),
             _p("speks", "Šis līgums stājas spēkā tā parakstīšanas brīdī un darbojas līdz saistību pilnīgai "
                         "izpildei vai atcelšanai {nr:rokas_neizpilde}.punktā noteiktajā gadījumā."),
-            _p("akts", "Cirsmas pirkuma līgums tiek uzskatīts par izbeigtu pēc Pieņemšanas – nodošanas akta, "
+            _p("akts", "{Cirsmas} pirkuma līgums tiek uzskatīts par izbeigtu pēc Pieņemšanas – nodošanas akta, "
                        "turpmāk – Akts, abu Pušu parakstīšanas vai brīdī, kad Akts saskaņā ar šo līgumu uzskatāms "
                        "par pieņemtu bez iebildumiem. Pircējs Aktu iesniedz {Pārdevējam}, nosūtot to uz šajā līgumā "
                        "norādīto {Pārdevēja} elektroniskā pasta adresi vai ierakstītā pasta sūtījumā uz "
@@ -422,17 +467,54 @@ NOKLUSETIE_REKVIZITI: dict = {
 }
 
 
+DEFINICIJU_VERSIJA = 2   # 2: vairāki īpašumi, domājamās daļas
+
+
+def _papildinat_punktus(d: dict, nokl: dict) -> None:
+    """Vecākai saglabātai definīcijai pievieno jaunos punktus un variantus ar nosacījumiem (lietotāja
+    teksti paliek). Izlaistie punkti netiek atjaunoti, ja versija jau ir jaunākā."""
+    for sn, s_nokl in enumerate(nokl["sadalas"]):
+        s = next((x for x in d["sadalas"] if x["id"] == s_nokl["id"]), None)
+        if s is None:
+            continue
+        ids = [p["id"] for p in s["punkti"]]
+        for i, p in enumerate(s_nokl["punkti"]):
+            esosais = next((x for x in s["punkti"] if x["id"] == p["id"]), None)
+            if esosais is None:
+                pirms = next((s_nokl["punkti"][k]["id"] for k in range(i - 1, -1, -1)
+                              if s_nokl["punkti"][k]["id"] in ids), None)
+                s["punkti"].insert(ids.index(pirms) + 1 if pirms else 0, copy.deepcopy(p))
+                ids = [x["id"] for x in s["punkti"]]
+                continue
+            for k in ("apaks", "nosacijums", "tips", "maksajums"):
+                if k in p and k not in esosais:
+                    esosais[k] = p[k]
+            nosac = {v.get("nosacijums") for v in esosais["varianti"]}
+            jauni = [copy.deepcopy(v) for v in p["varianti"] if v.get("nosacijums") and v["nosacijums"] not in nosac]
+            if jauni:   # vecais vienīgais variants kļūst par "viena" gadījuma variantu
+                for v in esosais["varianti"]:
+                    if not v.get("nosacijums"):
+                        v["nosacijums"] = next((x["nosacijums"] for x in p["varianti"]
+                                                if x["nosaukums"] == v.get("nosaukums")), None) or \
+                            p["varianti"][0].get("nosacijums", "")
+                esosais["varianti"] += jauni
+
+
 def definicija(saglabatas: dict | None, id_: str) -> dict:
     """Saglabātā definīcija (ja ir) vai noklusējums; trūkstošos tekstus papildina no noklusējuma."""
     nokl = copy.deepcopy(NOKLUSETAS_DEFINICIJAS[id_])
     if not (saglabatas and id_ in saglabatas):
         return nokl
     d = copy.deepcopy(saglabatas[id_])
+    versija = d.get("versija", 1)
     for k, v in nokl.items():
         if k not in d:
             d[k] = v
         elif isinstance(v, dict):
             d[k] = {**v, **d[k]}
+    if versija < DEFINICIJU_VERSIJA:
+        _papildinat_punktus(d, nokl)
+        d["versija"] = DEFINICIJU_VERSIJA
     return d
 
 

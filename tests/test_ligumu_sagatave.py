@@ -84,8 +84,11 @@ def test_samaksas_punkti():
     k = sagatavot(definicija(None, "cirsmas_pirkums"), d, REKV).sadalas["samaksa"][1]
     assert [nr for nr, _ in k.apakspunkti] == ["2.2.1.", "2.2.2."]
     assert "LV80BANK0000435195001" in k.apakspunkti[0][1]
-    k = sagatavot(definicija(None, "cirsmas_pirkums"), _dati(2), REKV).sadalas["samaksa"][1]
-    assert k.apakspunkti[0][0] == "2.2.1." and k.apakspunkti[1][0] == "2.2.1.1."
+    sm = sagatavot(definicija(None, "cirsmas_pirkums"), _dati(2), REKV).sadalas["samaksa"]
+    k = next(p for p in sm if p.id == "kartiba")
+    assert k.numurs == "2.3" and k.apakspunkti[0][0] == "2.3.1." and k.apakspunkti[1][0] == "2.3.1.1."
+    sad = next(p for p in sm if p.id == "sadalijums")      # 2 pārdevēji -> sadalījums pēc daļām (3/5, 2/5)
+    assert sad.numurs == "2.2" and "Pārdevējam Nr. 1 (Anna Ozoliņa) – 1 500,00 EUR" in sad.apakspunkti[0][1]
 
 
 def _docx_teksts(b: bytes) -> str:
@@ -267,3 +270,92 @@ def test_prieksliguma_piezime_aiz_tabulas():
     defin["teksti"]["pec_tabulas"] = ""
     t = _docx_teksts(generet_paketi(defin, _prieks(), REKV)["Cirsmas_prieksligums_Mežpurvi.docx"])
     assert "Piezīme" not in t and "{{" not in t
+
+
+def _divi_ipasumi(veids="cirsmas_prieksligums") -> LigumaDati:
+    """Kā paraugā: 2 kopīpašnieki pa 1/2, 2 īpašumi (131 500 un 30 000 EUR), rokas nauda 5 000 par katru.
+    Dati izdomāti."""
+    from ligumu_gen.modelis import Ipasums
+    p = [Pardevejs("Anna Ozoliņa", "320000-00000", "Meža iela 1", "", "", "AS Swedbank",
+                   "LV80BANK0000435195001"),
+         Pardevejs("Pēteris Kalns", "320000-00001", "Liepu iela 2", "", "", "AS SEB banka",
+                   "LV97UNLA0000000000000")]
+    return LigumaDati(veids=veids, pardeveji=p, ipasuma_nosaukums="Ozolkalni", pagasts="Sēlpils", novads="Jēkabpils",
+                      kadastra_nr="56760040001", zg_nodalijums="111",
+                      cirsmas=[CirsmasRinda("56760040002", "2", "", "Galvenā vienlaidus cirte", 2.2),
+                               CirsmasRinda("56760040003", "4", "2.,6.,7", "Kopšanas cirte", 1.8)],
+                      ipasuma_summa=131500, rokas_kopa=10000, dalas=["1/2", "1/2"],
+                      citi_ipasumi=[Ipasums("Liepiņas", "Rubenes", "Jēkabpils", "56760050001", zg_nodalijums="100000000001",
+                                            cirsmas=[CirsmasRinda("56760050002", "2", "18", "Sanitārā cirte", 0.7)],
+                                            summa=30000, rokas_nauda=10000)],
+                      summa=161500, prieksligums=True)
+
+
+def test_vairaki_ipasumi_kopipasums():
+    dati = _divi_ipasumi()
+    assert dati.vairaki_ipasumi and [ip.summa for ip in dati.ipasumi] == [131500, 30000]
+    m = maksajumi(dati, REKV)
+    assert [d.summa for d in m[0].dalas] == [65750, 15000] and m[0].summa == m[1].summa == 80750
+    assert [d.iin for d in m[0].dalas] == [4931.25, 1125]
+    assert [d.rokas_nauda for d in m[0].dalas] == [5000, 5000]
+    assert [d.atlikums for d in m[0].dalas] == [55818.75, 8875] and m[0].atlikums == 64693.75
+    assert not [b for b in bridinajumi(dati, REKV) if "daļ" in b or "summ" in b.lower()]
+
+    sag = sagatavot(definicija(None, "cirsmas_prieksligums"), dati, REKV)
+    pr = {p.id: p for p in sag.sadalas["prieksmets"]}
+    assert "piederošajos nekustamajos īpašumos" in pr["pardod"].teksts
+    assert "uz kopīpašuma tiesību pamata pieder Nekustamais īpašums Nr. 1 un Nekustamais īpašums Nr. 2, " \
+           "katram Pārdevējam piederot 1/2 (vienai pusei) domājamajai daļai no katra Nekustamā īpašuma" \
+           in pr["zemesgramata"].teksts
+    assert "Sēlpils pagasta zemesgrāmatas nodalījumā Nr. 111, savukārt uz Nekustamo īpašumu Nr. 2" \
+           in pr["zemesgramata"].teksts
+    assert "piekrīt pirkt Cirsmas tādas, kādas tās ir" in pr["stavoklis"].teksts
+    assert [b.nosleguma for b in sag.ipasumu_bloki] == ["Turpmāk kopā – Cirsma Nr.1.", "Turpmāk kopā – Cirsma Nr.2."]
+    assert sag.ipasumu_bloki[0].apraksts.startswith("**1.1.1.** ”Ozolkalni”, Sēlpils pag.")
+    assert "Cirsma Nr.1 un Cirsma Nr.2 turpmāk kopā – Cirsmas" in sag.kopsavilkums[0]
+    sm = {p.id: p for p in sag.sadalas["samaksa"]}
+    assert "**161 500,00 EUR**" in sm["summa"].teksts and "un to veido:" in sm["summa"].teksts
+    assert sm["summa"].apakspunkti[0][1].startswith("par Cirsmu Nr. 1 – 131 500,00 EUR")
+    assert "katram Pārdevējam pienākas **80 750,00 EUR**" in sm["sadalijums"].teksts
+    assert sm["sadalijums"].apakspunkti[1][1].startswith("par Cirsmu Nr. 2 – 15 000,00 EUR")
+    visi = " ".join(p.teksts for p in sag.sadalas["samaksa"])
+    assert "tai skaitā 5 000,00 EUR" in visi and "55 818,75 EUR" in visi and "4 931,25 EUR" in visi
+    assert "Pārdevējs Nr.2" in sag.puses_pardeveji
+
+    faili = generet_paketi(definicija(None, "cirsmas_prieksligums"), dati, REKV)
+    d = docx.Document(io.BytesIO(next(v for k, v in faili.items() if k.endswith(".docx"))))
+    teksts = "\n".join(p.text for p in d.paragraphs)
+    assert "Turpmāk kopā – Cirsma Nr.2." in teksts and "turpmāk – Cirsma." not in teksts
+    assert "Piezīme: Pēc iestigošanas Cirsmu platība" in teksts
+    tabulas = [t for t in d.tables if "Kvartāla" in t.rows[0].cells[1].text or "Kvartāla" in t.rows[0].cells[0].text]
+    assert len(tabulas) == 2 and len(tabulas[1].rows) == 2
+    assert "{" not in teksts
+
+
+def test_vairaki_ipasumi_pirkuma_ligums_un_vecas_definicijas():
+    import copy as _c
+    from ligumu_gen.definicija import CIRSMAS_PIRKUMS
+    vecais = _c.deepcopy(CIRSMAS_PIRKUMS)   # saglabāta definīcija bez jaunajiem variantiem/punktiem
+    vecais.pop("versija")
+    for s in vecais["sadalas"]:
+        s["punkti"] = [p for p in s["punkti"] if p["id"] != "sadalijums"]
+        for p in s["punkti"]:
+            p["varianti"] = [v for v in p["varianti"] if v.get("nosacijums") not in ("vairaki_ipasumi", "kopipasums")]
+            for v in p["varianti"]:
+                if v.get("nosacijums") in ("viens_ipasums", "viens_ipasnieks"):
+                    v.pop("nosacijums")
+    defin = definicija({"cirsmas_pirkums": vecais}, "cirsmas_pirkums")
+    dati = _divi_ipasumi("cirsmas_pirkums")
+    dati.prieksligums = False
+    sag = sagatavot(defin, dati, REKV)
+    ids = [p.id for p in sag.sadalas["samaksa"]]
+    assert ids[:2] == ["summa", "sadalijums"]
+    assert "piederošajos nekustamajos īpašumos" in sag.sadalas["prieksmets"][0].teksts
+    viens = sagatavot(defin, _dati(1), REKV)
+    assert "sadalijums" not in [p.id for p in viens.sadalas["samaksa"]]
+    assert "kura nosaukums ir **“Mežpurvi”**" in viens.sadalas["prieksmets"][0].teksts
+    faili = generet_paketi(defin, dati, REKV)
+    akti = [k for k in faili if k.startswith("Iepirkuma_akts")]
+    assert len(akti) == 2
+    ws = openpyxl.load_workbook(io.BytesIO(faili[[k for k in faili if k.startswith("Izzina")][0]])).active
+    assert ws["F22"].value == 65750 and ws["F23"].value == 15000 and "Liepiņas" in ws["C23"].value

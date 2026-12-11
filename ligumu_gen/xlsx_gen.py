@@ -5,6 +5,7 @@ jāpārbauda arī šeit esošās adreses.
 """
 from __future__ import annotations
 
+import copy
 import io
 import os
 
@@ -18,13 +19,22 @@ AKTS = "iepirkuma_akts.xlsx"
 IZZINA = "izzina.xlsx"
 
 
+def _vieta1(ip) -> str:
+    return f"\"{ip.nosaukums or T.TUKSS}\", {ip.pagasts or T.TUKSS} pagasts, {ip.novads or T.TUKSS} novads"
+
+
 def _vieta(dati: LigumaDati) -> str:
-    return (f"\"{dati.ipasuma_nosaukums or T.TUKSS}\", {dati.pagasts or T.TUKSS} pagasts, "
-            f"{dati.novads or T.TUKSS} novads")
+    return "; ".join(_vieta1(ip) for ip in dati.ipasumi)
 
 
-def _zemes_vienibas(dati: LigumaDati) -> str:
-    return ", ".join(dict.fromkeys(c.kadastrs for c in dati.cirsmas if c.kadastrs)) or dati.kadastra_nr
+def _zemes_vienibas(ip) -> str:
+    return ", ".join(dict.fromkeys(c.kadastrs for c in ip.cirsmas if c.kadastrs)) or ip.kadastra_nr
+
+
+def _cirsanas_tiesibas(dati: LigumaDati, zv_teksts: str) -> str:
+    ips = dati.ipasumi
+    dalas = [f"{_vieta1(ip)}{zv_teksts}{_zemes_vienibas(ip) or T.TUKSS}" for ip in ips]
+    return ("Ciršanas tiesības īpašumā " if len(ips) == 1 else "Ciršanas tiesības īpašumos ") + "; ".join(dalas)
 
 
 def _apliecinajumi(dati: LigumaDati) -> str:
@@ -57,15 +67,16 @@ def akts(dati: LigumaDati, rekv: dict, p: Pardevejs, m: Maksajums, paraksta_vard
     ws["H15"] = rekv.get("adrese", "")
     ws["H16"], ws["W16"] = rekv.get("banka", ""), rekv.get("konts", "")
     ws["H17"] = _vieta(dati)
-    ws["B24"] = (f"Ciršanas tiesības īpašumā \"{dati.ipasuma_nosaukums or T.TUKSS}\", {dati.pagasts or T.TUKSS} "
-                 f"pagasts, {dati.novads or T.TUKSS} novads/ kadastra apzīmējums {_zemes_vienibas(dati) or T.TUKSS} /"
-                 + _apliecinajumi(dati))
+    ws["B24"] = _cirsanas_tiesibas(dati, "/ kadastra apzīmējums ") + " /" + _apliecinajumi(dati)
     ws["W24"] = m.summa
     ws["B35"] = f"Izdevumi  {izd:g}%"
     ws["H35"] = f"=ROUND(AA34*{izd / 100:g},2)"
     if m.iin:
         ws["B36"] = f"Aprēķināts IIN {iin:g}%"
         ws["AA36"] = f"=-ROUND(I36*{iin / 100:g},2)"
+        kopa = round(m.summa * (1 - izd / 100) * iin / 100, 2)
+        if abs(kopa - m.iin) > 0.004:   # vairākas daļas noapaļotas atsevišķi — summa kā līgumā
+            ws["AA36"] = -m.iin
     else:
         ws["B36"] = "IIN netiek ieturēts"
         ws["AA36"] = 0
@@ -82,11 +93,18 @@ def izzina(dati: LigumaDati, p: Pardevejs, m: Maksajums, sagatave: str | None = 
     ws = wb.active
     ws["C7"], ws["E7"] = p.vards, p.personas_kods
     ws["B10"], ws["E10"] = p.adrese, p.talrunis
-    ws["C22"] = (f"Ciršanas tiesības īpašumā \"{dati.ipasuma_nosaukums or T.TUKSS}\", {dati.pagasts or T.TUKSS} "
-                 f"pagasts, {dati.novads or T.TUKSS} novads, zemes vienības kadastra apzīmējums "
-                 f"{_zemes_vienibas(dati) or T.TUKSS}")
-    ws["F22"] = m.summa
-    ws["F22"].number_format = "0.00"
+    ips = dati.ipasumi
+    summas = [d.summa for d in m.dalas] if len(ips) > 1 and len(m.dalas) == len(ips) else [m.summa]
+    for j, ip in enumerate(ips[:7] if len(summas) > 1 else ips[:1]):
+        r = 22 + j
+        ws[f"C{r}"] = (f"Ciršanas tiesības īpašumā {_vieta1(ip)}, zemes vienības kadastra apzīmējums "
+                       f"{_zemes_vienibas(ip) or T.TUKSS}")
+        ws[f"E{r}"] = 1
+        ws[f"F{r}"] = summas[j]
+        ws[f"F{r}"].number_format = "0.00"
+        if j:
+            ws[f"C{r}"].alignment = copy.copy(ws["C22"].alignment)
+            ws.row_dimensions[r].height = ws.row_dimensions[22].height
     if not dati.e_paraksts:
         ws["B31"] = None
     return _saglabat(wb)

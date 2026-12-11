@@ -25,11 +25,14 @@ def _dross(nos: str) -> str:
 def generet_paketi(defin: dict, dati: LigumaDati, rekv: dict,
                    word_sagatave: bytes | None = None) -> dict[str, bytes]:
     sag = sagatavot(defin, dati, rekv)
-    pamats = _dross(dati.ipasuma_nosaukums or dati.kadastra_nr or "ligums")
+    pamats = _dross("_".join(ip.nosaukums or ip.kadastra_nr for ip in dati.ipasumi if ip.nosaukums or ip.kadastra_nr)
+                    or "ligums")
     faili = {f"{defin.get('faila_prefikss', 'Ligums')}_{pamats}.docx":
              docx_gen.generet_ligumu(defin, dati, rekv, sag, word_sagatave)}
-    if defin.get("taksacija") and dati.taksacija:
-        faili[f"Iesniegums_inventarizacijai_{pamats}.docx"] = docx_gen.generet_iesniegumu(dati, rekv)
+    if defin.get("taksacija") and dati.taksacija:   # VMD iesniegums katram īpašumam
+        for ip in dati.ipasumi:
+            nos = _dross(ip.nosaukums or ip.kadastra_nr or pamats)
+            faili[f"Iesniegums_inventarizacijai_{nos}.docx"] = docx_gen.generet_iesniegumu(dati, rekv, ipasums=ip)
     parst = rekv.get("parstavji") or []
     idx = (dati.parakstitaji or [dati.parstavis])[0]
     paraksta_vards = parst[idx].get("paraksta_vards", "") if 0 <= idx < len(parst) else ""

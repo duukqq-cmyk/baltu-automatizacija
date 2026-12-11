@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from fractions import Fraction
 from decimal import ROUND_HALF_UP, Decimal
 
 TUKSS = "________"  # neaizpildīta lauka vieta dokumentā
@@ -133,8 +134,28 @@ def _ar_burtu(paraugs: str, vards: str) -> str:
     return vards[0].lower() + vards[1:] if paraugs[:1].islower() else vards
 
 
-def gramatika(atsl: str, daudzskaitlis: bool) -> str | None:
-    """{Pārdevējs}, {no Pārdevēja}, {atbildīgs|atbildīgi} -> teksts vai None (nav gramatikas lauks)."""
+# Cirsma / Nekustamais īpašums — daudzskaitlī, ja līgumā ir vairāki īpašumi
+_FORMAS_IP = {
+    "Cirsma": "Cirsmas", "Cirsmas": "Cirsmu", "Cirsmai": "Cirsmām", "Cirsmu": "Cirsmas", "Cirsmā": "Cirsmās",
+    "Nekustamais īpašums": "Nekustamie īpašumi", "Nekustamā īpašuma": "Nekustamo īpašumu",
+    "Nekustamajam īpašumam": "Nekustamajiem īpašumiem", "Nekustamo īpašumu": "Nekustamos īpašumus",
+    "Nekustamajā īpašumā": "Nekustamajos īpašumos",
+}
+_PREP_IP = re.compile(r"^(\w+) (Cirsm\w*|Nekustam\w* īpašum\w*)$", re.IGNORECASE)
+
+
+def gramatika(atsl: str, daudzskaitlis: bool, ipasumu_dsk: bool = False) -> str | None:
+    """{Pārdevējs}, {no Pārdevēja}, {atbildīgs|atbildīgi}, {Cirsma}, {ip:tāda|tādas} -> teksts vai None."""
+    if atsl.startswith("ip:") and "|" in atsl:
+        vsk, _, dsk = atsl[3:].partition("|")
+        return dsk if ipasumu_dsk else vsk
+    for vsk, dsk in _FORMAS_IP.items():
+        if atsl.lower() == vsk.lower():
+            return _ar_burtu(atsl, dsk if ipasumu_dsk else vsk)
+    m = _PREP_IP.match(atsl)
+    if m and m.group(2) in _FORMAS_IP:
+        dsk_dat = "Cirsmām" if m.group(2).startswith("Cirsm") else "Nekustamajiem īpašumiem"
+        return f"{m.group(1)} " + (dsk_dat if ipasumu_dsk else m.group(2))
     if "|" in atsl:
         vsk, _, dsk = atsl.partition("|")
         return dsk if daudzskaitlis else vsk
@@ -151,11 +172,17 @@ LAUKS = re.compile(r"\{([^{}]+)\}")
 
 
 def aizpildit(sagatave: str, lauki: dict, daudzskaitlis: bool = False,
-              trukst: list | None = None) -> str:
-    """Aizstāj {lauks} ar vērtībām. Tukšs lauks -> "________"; nezināms lauks paliek {redzams}."""
+              trukst: list | None = None, ipasumu_dsk: bool | None = None) -> str:
+    """Aizstāj {lauks} ar vērtībām. Tukšs lauks -> "________"; nezināms lauks paliek {redzams}.
+
+    ipasumu_dsk — vairāki īpašumi (Cirsmas, Nekustamie īpašumi); ja None, ņem no lauki["_ipasumu_dsk"].
+    """
+    if ipasumu_dsk is None:
+        ipasumu_dsk = bool(lauki.get("_ipasumu_dsk"))
+
     def _aizst(m: re.Match) -> str:
         atsl = m.group(1).strip()
-        g = gramatika(atsl, daudzskaitlis)
+        g = gramatika(atsl, daudzskaitlis, ipasumu_dsk)
         if g is not None:
             return g
         if atsl in lauki:
@@ -168,7 +195,7 @@ def aizpildit(sagatave: str, lauki: dict, daudzskaitlis: bool = False,
         if trukst is not None:
             trukst.append(atsl)
         return "{" + atsl + "}"
-    return LAUKS.sub(_aizst, sagatave or "")
+    return re.sub(r",\s*,", ",", LAUKS.sub(_aizst, sagatave or ""))
 
 
 def treknraksts(teksts: str) -> list[tuple[str, bool]]:
@@ -197,3 +224,37 @@ def iban_derigs(iban: str) -> bool:
         return False
     sk = "".join(str(int(ch, 36)) for ch in s[4:] + s[:4])
     return int(sk) % 97 == 1
+
+
+# --- domājamās daļas ---------------------------------------------------------------
+_SKAITLA_DAT = {1: "vienai", 2: "divām", 3: "trim", 4: "četrām", 5: "piecām", 6: "sešām", 7: "septiņām",
+                8: "astoņām", 9: "deviņām"}
+_DALAS_DAT = {2: ("pusei", "pusēm"), 3: ("trešdaļai", "trešdaļām"), 4: ("ceturtdaļai", "ceturtdaļām"),
+              5: ("piektdaļai", "piektdaļām"), 6: ("sestdaļai", "sestdaļām"), 7: ("septītdaļai", "septītdaļām"),
+              8: ("astotdaļai", "astotdaļām"), 9: ("devītdaļai", "devītdaļām"), 10: ("desmitdaļai", "desmitdaļām")}
+
+
+def dala(teksts) -> Fraction | None:
+    """"1/2", "0,5", "50%", "1" -> Fraction; nederīgs/tukšs -> None."""
+    t = str(teksts or "").strip().replace(" ", "").replace(",", ".")
+    if not t:
+        return None
+    try:
+        if t.endswith("%"):
+            return Fraction(t[:-1]) / 100
+        return Fraction(t).limit_denominator(1000)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def dala_str(fr) -> str:
+    return "1" if fr == 1 else f"{fr.numerator}/{fr.denominator}"
+
+
+def dala_vardiem(fr) -> str:
+    """Fraction(1, 2) -> "1/2 (vienai pusei) domājamajai daļai"; 3/4 -> "3/4 (trim ceturtdaļām) domājamajām daļām"."""
+    vsk = fr.numerator == 1
+    vardi = ""
+    if fr.denominator in _DALAS_DAT and fr.numerator in _SKAITLA_DAT:
+        vardi = f" ({_SKAITLA_DAT[fr.numerator]} {_DALAS_DAT[fr.denominator][0 if vsk else 1]})"
+    return f"{dala_str(fr)}{vardi} {'domājamajai daļai' if vsk else 'domājamajām daļām'}"

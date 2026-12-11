@@ -155,6 +155,7 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
 
     # punkti
     proto_apaks = (_atrast(doc, "{{#apakspunkts}}") or [None])[0]
+    proto_apaks_kopija = copy.deepcopy(proto_apaks) if proto_apaks is not None else None
     proto_turp = (_atrast(doc, "{{#turpinajums}}") or [None])[0]
     for sid, punkti in sag.sadalas.items():
         pirmais = _atrast(doc, f"{{{{punkts:{sid}:0}}}}")
@@ -201,9 +202,10 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
     # tabulas
     if dati.taksacija and defin.get("taksacija"):   # taksāciju pārtaisīs — nogabalus līgumā nenorāda
         _nonemt_kolonnu(doc, "{{#rinda:cirsmas}}", "nogabal")
-    _rindu_cilpa(doc, "{{#rinda:cirsmas}}", [
-        {"r.kadastrs": c.kadastrs, "r.kvartals": c.kvartals, "r.nogabals": c.nogabals,
-         "r.cirte": c.cirte, "r.platiba": _skaitlis(c.platiba)} for c in dati.cirsmas], sapludinat=False)
+    if sag.ipasumu_bloki:
+        _ipasumu_bloki(doc, sag, proto_apaks_kopija)
+    else:
+        _rindu_cilpa(doc, "{{#rinda:cirsmas}}", _cirsmu_rindas(dati.cirsmas), sapludinat=False)
     _rindu_cilpa(doc, "{{#rinda:akts}}", _akta_rindas(dati), sapludinat=True)
     _parakstu_tabula(doc, dati, rekv)
     _akta_rekvizitu_tabula(doc, dati, rekv)
@@ -215,7 +217,8 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
         if "{" in t and "{{" not in t:
             _uzstadit(p, T.aizpildit(t, lauki, dsk))
 
-    doc.core_properties.title = f"{defin['nosaukums']} — {dati.ipasuma_nosaukums or dati.kadastra_nr}"
+    doc.core_properties.title = f"{defin['nosaukums']} — " + \
+        ", ".join(ip.nosaukums or ip.kadastra_nr for ip in dati.ipasumi)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -249,58 +252,111 @@ def _nonemt_kolonnu(doc, markieris: str, virsraksta_dala: str) -> None:
         return
 
 
+def _cirsmu_rindas(cirsmas) -> list[dict]:
+    return [{"r.kadastrs": c.kadastrs, "r.kvartals": c.kvartals, "r.nogabals": c.nogabals,
+             "r.cirte": c.cirte, "r.platiba": _skaitlis(c.platiba)} for c in cirsmas]
+
+
+def _tabula_ar(doc, markieris: str):
+    for tbl in doc.element.body.iter(qn("w:tbl")):
+        if markieris in "".join(t.text or "" for t in tbl.iter(qn("w:t"))):
+            return tbl
+    return None
+
+
+def _ipasumu_bloki(doc, sag: Sagatavots, proto_apaks) -> None:
+    """Vairāki īpašumi: katram — apraksta rindkopa, sava cirsmu tabula, "Turpmāk kopā – Cirsma Nr.j.";
+    beigās kopsavilkums sagataves "turpmāk – Cirsma." rindkopas vietā."""
+    tbl = _tabula_ar(doc, "{{#rinda:cirsmas}}")
+    if tbl is None:
+        return
+    turpmak = tbl.getnext()
+    while turpmak is not None and turpmak.tag == qn("w:p") and not _p_teksts(turpmak).strip():
+        turpmak = turpmak.getnext()
+    if turpmak is None or turpmak.tag != qn("w:p") or not _p_teksts(turpmak).strip().lower().startswith("turpmāk"):
+        turpmak = None
+    for b in sag.ipasumu_bloki:
+        if proto_apaks is not None:
+            a = copy.deepcopy(proto_apaks)
+            _uzstadit(a, b.apraksts, _bazes_rpr(proto_apaks))
+            tbl.addprevious(a)
+        t = copy.deepcopy(tbl)
+        _rindu_cilpa_tabula(t, "{{#rinda:cirsmas}}", _cirsmu_rindas(b.cirsmas), False)
+        tbl.addprevious(t)
+        if turpmak is not None:
+            n = copy.deepcopy(turpmak)
+            _uzstadit(n, b.nosleguma)
+            tbl.addprevious(n)
+    if turpmak is not None:
+        for k in sag.kopsavilkums:
+            n = copy.deepcopy(turpmak)
+            _uzstadit(n, k)
+            turpmak.addprevious(n)
+        _dzest(turpmak)
+    _dzest(tbl)
+
+
 def _akta_rindas(dati: LigumaDati) -> list[dict]:
-    ipasums = (f"Ciršanas tiesību pārdošana īpašumā „{dati.ipasuma_nosaukums or T.TUKSS}” "
-               f"{dati.novads or T.TUKSS} novads, {dati.pagasts or T.TUKSS} pagasts / kadastra apzīmējums "
-               f"{', '.join(dict.fromkeys(c.kadastrs for c in dati.cirsmas if c.kadastrs)) or dati.kadastra_nr}/")
     apl = {a.nr: a for a in dati.apliecinajumi if a.nr}
     viens = next(iter(apl.values())) if len(apl) == 1 else None
     rindas = []
-    for c in dati.cirsmas:
-        a = apl.get(c.apliecinajums) or viens
-        rindas.append({
-            "a.ipasums": ipasums, "a.cirte": c.cirte, "a.kvartals": c.kvartals, "a.nogabals": c.nogabals,
-            "a.platiba": _skaitlis(c.platiba),
-            "a.apliecinajums": (f"Nr. {a.nr}, {T.datums_iss(a.datums)}" if a else ""),
-            "a.derigs": T.datums_iss(a.derigs_lidz) if a and a.derigs_lidz else "",
-        })
+    for j, ip in enumerate(dati.ipasumi):
+        ipasums = (f"Ciršanas tiesību pārdošana īpašumā „{ip.nosaukums or T.TUKSS}” "
+                   f"{ip.novads or T.TUKSS} novads, {ip.pagasts or T.TUKSS} pagasts / kadastra apzīmējums "
+                   f"{', '.join(dict.fromkeys(c.kadastrs for c in ip.cirsmas if c.kadastrs)) or ip.kadastra_nr}/")
+        for c in ip.cirsmas or [None]:
+            if c is None:
+                continue
+            a = apl.get(c.apliecinajums) or viens
+            rindas.append({
+                "_grupa": j, "a.ipasums": ipasums, "a.cirte": c.cirte, "a.kvartals": c.kvartals,
+                "a.nogabals": c.nogabals, "a.platiba": _skaitlis(c.platiba),
+                "a.apliecinajums": (f"Nr. {a.nr}, {T.datums_iss(a.datums)}" if a else ""),
+                "a.derigs": T.datums_iss(a.derigs_lidz) if a and a.derigs_lidz else "",
+            })
     return rindas
 
 
 def _rindu_cilpa(doc, markieris: str, rindas: list[dict], sapludinat: bool) -> None:
-    for tbl in doc.element.body.iter(qn("w:tbl")):
-        for tr in list(tbl.iter(qn("w:tr"))):
-            if markieris not in "".join(t.text or "" for t in tr.iter(qn("w:t"))):
-                continue
-            for i, vert in enumerate(rindas or [{}]):
-                jauna = copy.deepcopy(tr)
-                for p in jauna.iter(qn("w:p")):
-                    t = _p_teksts(p)
-                    if "{{" not in t:
-                        continue
-                    t = t.replace(markieris, "")
-                    for k, v in vert.items():
-                        t = t.replace("{{" + k + "}}", str(v or ""))
-                    t = re.sub(r"\{\{[^}]*\}\}", "", t)
-                    _uzstadit(p, t)
-                if sapludinat and i > 0:   # pirmā kolonna sapludināta vertikāli
-                    tc0 = jauna.findall(qn("w:tc"))[0]
-                    tcpr = tc0.find(qn("w:tcPr"))
-                    if tcpr is None:
-                        tcpr = tc0.makeelement(qn("w:tcPr"), {})
-                        tc0.insert(0, tcpr)
-                    vm = tcpr.find(qn("w:vMerge"))
-                    if vm is None:
-                        vm = tcpr.makeelement(qn("w:vMerge"), {})
-                        tcpr.append(vm)
-                    vm.attrib.pop(qn("w:val"), None)
-                    ps = tc0.findall(qn("w:p"))
-                    for p in ps[1:]:
-                        tc0.remove(p)
-                    _uzstadit(ps[0], "")
-                tr.addprevious(jauna)
-            tbl.remove(tr)
-            return
+    tbl = _tabula_ar(doc, markieris)
+    if tbl is not None:
+        _rindu_cilpa_tabula(tbl, markieris, rindas, sapludinat)
+
+
+def _rindu_cilpa_tabula(tbl, markieris: str, rindas: list[dict], sapludinat: bool) -> None:
+    """Prototipa rindu pavairo; sapludinat — pirmā kolonna vertikāli sapludināta grupas ("_grupa") robežās."""
+    for tr in list(tbl.iter(qn("w:tr"))):
+        if markieris not in "".join(t.text or "" for t in tr.iter(qn("w:t"))):
+            continue
+        for i, vert in enumerate(rindas or [{}]):
+            jauna = copy.deepcopy(tr)
+            for p in jauna.iter(qn("w:p")):
+                t = _p_teksts(p)
+                if "{{" not in t:
+                    continue
+                t = t.replace(markieris, "")
+                for k, v in vert.items():
+                    t = t.replace("{{" + k + "}}", str(v or ""))
+                t = re.sub(r"\{\{[^}]*\}\}", "", t)
+                _uzstadit(p, t)
+            if sapludinat and i > 0 and vert.get("_grupa") == rindas[i - 1].get("_grupa"):
+                tc0 = jauna.findall(qn("w:tc"))[0]
+                tcpr = tc0.find(qn("w:tcPr"))
+                if tcpr is None:
+                    tcpr = tc0.makeelement(qn("w:tcPr"), {})
+                    tc0.insert(0, tcpr)
+                vm = tcpr.find(qn("w:vMerge"))
+                if vm is None:
+                    vm = tcpr.makeelement(qn("w:vMerge"), {})
+                    tcpr.append(vm)
+                vm.attrib.pop(qn("w:val"), None)
+                ps = tc0.findall(qn("w:p"))
+                for p in ps[1:]:
+                    tc0.remove(p)
+                _uzstadit(ps[0], "")
+            tr.addprevious(jauna)
+        tbl.remove(tr)
+        return
 
 
 def _tabula_markiera_vieta(doc, markieris: str, rindkopas: tuple[list, list]) -> None:
@@ -402,8 +458,9 @@ def _aizpildit_markierus(doc, vertibas: dict) -> None:
         _uzstadit(p, re.sub(r"\{\{[^}]*\}\}", "", t))
 
 
-def generet_iesniegumu(dati: LigumaDati, rekv: dict, sagatave: bytes | None = None) -> bytes:
-    """Iesniegums VMD meža inventarizācijas datu reģistrēšanai (taksācijas pārtaisīšanai)."""
+def generet_iesniegumu(dati: LigumaDati, rekv: dict, sagatave: bytes | None = None, ipasums=None) -> bytes:
+    """Iesniegums VMD meža inventarizācijas datu reģistrēšanai (taksācijas pārtaisīšanai) — vienam īpašumam."""
+    ip = ipasums or dati.ipasumi[0]
     doc = docx.Document(io.BytesIO(sagatave) if sagatave else os.path.join(SAGATAVJU_MAPE, IESNIEGUMS))
     pard = [p for p in dati.pardeveji if p.vards or p.personas_kods or p.reg_nr] or dati.pardeveji
     _rindu_cilpa(doc, "{{#rinda:ipasnieki}}", [
@@ -411,13 +468,13 @@ def generet_iesniegumu(dati: LigumaDati, rekv: dict, sagatave: bytes | None = No
          "i.epasts": rekv.get("iesniegums_epasts", "")} for p in pard], sapludinat=False)
     pilnv = next((p for p in pard if p.parstavis and not p.juridiska), None)
     paraksta = [(p.parstavis if (p.parstavis and not p.juridiska) else p.vards) for p in pard]
-    zemes_vienibas = ", ".join(dict.fromkeys(c.kadastrs for c in dati.cirsmas if c.kadastrs)) or dati.kadastra_nr
-    teritorija = ", ".join(x for x in (f"{dati.pagasts} pagasts" if dati.pagasts else "",
-                                       f"{dati.novads} novads" if dati.novads else "") if x)
+    zemes_vienibas = ", ".join(dict.fromkeys(c.kadastrs for c in ip.cirsmas if c.kadastrs)) or ip.kadastra_nr
+    teritorija = ", ".join(x for x in (f"{ip.pagasts} pagasts" if ip.pagasts else "",
+                                       f"{ip.novads} novads" if ip.novads else "") if x)
     _aizpildit_markierus(doc, {
-        "i.virsmeznieciba": dati.virsmeznieciba, "i.meznieciba": dati.nodala,
+        "i.virsmeznieciba": ip.virsmeznieciba, "i.meznieciba": ip.nodala,
         "i.pilnv_vards": pilnv.parstavis if pilnv else "", "i.pilnv_kods": pilnv.parstavja_kods if pilnv else "",
-        "i.ipasums": dati.ipasuma_nosaukums, "i.teritorija": teritorija, "i.kadastra_nr": dati.kadastra_nr,
+        "i.ipasums": ip.nosaukums, "i.teritorija": teritorija, "i.kadastra_nr": ip.kadastra_nr,
         "i.zemes_vienibas": zemes_vienibas, "i.paraksta_atsifrejums": ", ".join(x for x in paraksta if x),
         "i.veicejs": rekv.get("inventarizacijas_veicejs", ""), "i.epasts": rekv.get("iesniegums_epasts", ""),
     })
