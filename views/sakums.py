@@ -22,7 +22,7 @@ KARTITES: list[tuple[str, str, str, str]] = [
      "Savāc datus no iepirkumu agentu monday.com boardiem, apvieno tos leados "
      "(1 kadastra nr. = 1 lead) un aprēķina piltuves metrikus.",
      "metriki ekrānā un pa agentiem, Excel un teksta atskaite."),
-    ("karte", "Karte (beta)",
+    ("karte", "Karte",
      "Ortofoto, LiDAR veģetācijas augstums, VMD mežaudžu plāns un kadastrs vienā kartē. "
      "Zīmē un mēri cirsmas, importē KML, piesaisti laukumus nogabaliem.",
      "apjoms un iegādes summa pēc uzmērītajām platībām."),

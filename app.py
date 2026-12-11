@@ -5,7 +5,7 @@ Sākuma logā izvēlies moduli:
   1) Meža inventarizācijas analīze (cirsmas vērtības aprēķins)
   2) Līgumi — sagatavošana no formas (Cirsmas pirkuma līgums, akts, izziņa) un datu izvilkšana no PDF
   3) Leadu atskaites no monday.com
-  4) ĢIS karte — cirsmu atzīmēšana, mērījumi un pārrēķins (beta)
+  4) ĢIS karte — cirsmu atzīmēšana, mērījumi un pārrēķins
   5) Cirsmas skice — KML/KMZ/SHP/GeoJSON vai Kartes laukumi -> A4 PDF ar koordinātu tabulu (LKS-92 / LKS-2020)
   + Cenrādis (kopīgas cenas, sortimenti, izdevumi, noteikumi) un Saglabātie priekšvērtējumi
 """
@@ -30,7 +30,7 @@ elif parole_ieslegta():
 
 NOSAUKUMI = {"sakums": "Sākums", "mezs": "Meža inventarizācija", "saglabatie": "Saglabātie",
              "cenradis": "Cenrādis", "ligumi": "Līgumi", "atskaites": "Atskaites",
-             "karte": "Karte (beta)", "skice": "Cirsmas skice"}
+             "karte": "Karte", "skice": "Cirsmas skice"}
 lapas = {atsl: st.Page(SADALAS[atsl][2], title=NOSAUKUMI[atsl], icon=nav(atsl), default=atsl == "sakums")
          for atsl in NOSAUKUMI}
 pg = st.navigation(list(lapas.values()))
@@ -44,10 +44,7 @@ st.sidebar.markdown("<style>\n" + css(aktiva) + """
 [data-stale="true"], .stale-element {opacity: 1 !important; transition: none !important; filter: none !important;}
 </style>""", unsafe_allow_html=True)
 
+# Lietotāja vārds izmaiņu vēsturei nāk no pieteikšanās (views/autentifikacija.py); bez tās — bez autora.
 if AUTH:
     lietotaja_josla()
-else:
-    # Bez pieteikšanās — vārdu ieraksta pats (izmaiņu vēsturei un saglabātajiem priekšvērtējumiem)
-    st.sidebar.text_input(":material/person: Tavs vārds", key="lietotaja_vards",
-                          help="Tiek ierakstīts cenrāža izmaiņu vēsturē un saglabātajos priekšvērtējumos.")
 pg.run()
