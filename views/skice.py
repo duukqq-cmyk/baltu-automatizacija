@@ -188,12 +188,17 @@ def _faila_vards(f: dict, visas: bool = False) -> str:
 
 _sakt()
 st.title(":material/draw: Cirsmas skice")
-st.caption("Ievelc cirsmas robežu — skice ar virsotņu koordinātu tabulu izvēlētajā mērogā, PDF formātā.")
+st.caption("Cirsmas robeža no KML, KMZ, SHP (ZIP vai .shp + .dbf + .prj) vai GeoJSON — skice ar virsotņu "
+           "koordinātu tabulu PDF formātā.")
+# tukšā stāvokļa paziņojums vienā līmenī un augstumā ar failu lauku
+st.markdown("""<style>
+.st-key-sk_tukss [data-testid="stAlertContainer"] {min-height: 68px; display: flex; align-items: center;}
+</style>""", unsafe_allow_html=True)
 
 kreisa, laba = st.columns([1, 1.3], gap="large")
 
 with kreisa:
-    faili = st.file_uploader("KML, KMZ, SHP (ZIP vai .shp + .dbf + .prj) vai GeoJSON", accept_multiple_files=True,
+    faili = st.file_uploader("Cirsmas robeža", label_visibility="collapsed", accept_multiple_files=True,
                              type=["kml", "kmz", "zip", "shp", "shx", "dbf", "prj", "cpg", "geojson", "json"], key="sk_faili")
     if faili:
         paraksts = hashlib.sha1("|".join(f"{f.name}:{f.size}" for f in faili).encode()).hexdigest()
@@ -245,7 +250,7 @@ with kreisa:
                          placeholder="izvēlies vai ieraksti", accept_new_options=True, **cb("mezn"))
             k1, k2 = st.columns(2)
             k1.text_input("Kvartāls", **cb("kv"))
-            k2.text_input("Nogabals (vairākus — ar komatu)", **cb("nog"))
+            k2.text_input("Nogabals", placeholder="piem. 5 vai 5, 6", **cb("nog"))
             cur = ss.get("sk_f_cv")
             st.selectbox("Cirtes veids", CIRTES + ([cur] if cur and cur not in CIRTES else []), index=None,
                          placeholder="izvēlies vai ieraksti", accept_new_options=True, **cb("cv"))
@@ -279,7 +284,8 @@ with kreisa:
 
 with laba:
     if not ss.sk_cirsmas:
-        st.info("Ievelc failu ar cirsmas robežu — skice parādīsies šeit.", icon=":material/draw:")
+        with st.container(key="sk_tukss"):
+            st.info("Ievelc failu ar cirsmas robežu — skice parādīsies šeit.", icon=":material/draw:")
         st.stop()
     iest = _iestatijumi()
     c = ss.sk_cirsmas[ss.sk__izv]
