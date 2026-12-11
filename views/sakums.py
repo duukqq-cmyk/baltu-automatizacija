@@ -13,6 +13,8 @@ KARTITES: list[tuple[str, str, str]] = [
     ("mezs", "Meža inventarizācija",
      "Cirsmas vērtība no inventarizācijas datiem — cirtes veidi, apjomi pa sortimentiem un maksimālā "
      "iegādes summa."),
+    ("gala", "Gala vērtējums",
+     "Apsekošanas akts → gala vērtējums Excel: vērtība uz celma, pirkuma cena, datu pārbaude un riski."),
     ("ligumi", "Līgumi",
      "Cirsmas pirkuma līgumi un priekšlīgumi ar aktiem un izziņām. Datu izvilkšana no esošiem līgumiem."),
     ("atskaites", "Atskaites",

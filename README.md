@@ -267,6 +267,38 @@ virsotņu koordinātu tabulu, mērogā, ar ziemeļu bultu, lineāro mērogu un a
 - **Rezultāts:** PDF (viena vai visas cirsmas vienā failā), SHP slānis (visas cirsmas ar platību un
   atribūtiem, izvēlētajā sistēmā) un koordinātas CSV. Nākamās cirsmas manto aizpildītos laukus.
 
+## 6. modulis: 💶 Gala vērtējums
+
+Sadaļa **Gala vērtējums** (`views/gala_vertejums.py`, loģika `gala_vertejums/`) — aizpildīts
+**apsekošanas akts** (Excel, lapa "Apsekošana") → `Īpašuma_nosaukums_Kadastra_numurs_Gala_vērtējums.xlsx`.
+Prasības: I. Salinieks (SIA "Baltu Koks"), 2026. g. decembris. Pārējās sadaļas un to cenrādis netiek
+ietekmēti.
+
+- **Nolasīšana** (`akts.py`): lauki pēc etiķetēm, ne fiksētām adresēm; 4 ciršu bloki (kailcirte, kopšanas,
+  izlases, apaugums) — platība, sugu cērtamie m³, sortimentu %; apstākļi, sagatavošanas darbi, komentāri,
+  nogabalu ierobežojumi. Akta nosauktie diapazoni netiek lietoti (daļa norāda uz nepareizām šūnām).
+  Sortimentu grupas: A klase + finieris A/B/C + ZB → zāģbaļķis/finieris; gulsnis; SB; tara; PM;
+  kamīnmalka + malka. Apsekotāja apjomi netiek mainīti.
+- **Aprēķins** (`aprekins.py`, tas pats Excel formulās): sortimenta m³ = sugas m³ × %; ieņēmumi = m³ × cena;
+  izstrāde / transports = sugas m³ × €/m³; vērtība uz celma = ieņēmumi − izmaksas; koksnes pirkuma cena =
+  vērtība × (1 − peļņas norma); gala cena = koksnes cena + platība × zemes cena − papildu izmaksas.
+- **Excel** (`excel.py`): Kopsavilkums, Cenas_sortimenti, lapa katram paredzētajam cirtes veidam,
+  Avots_piezīmes. Visi aprēķini — formulas; dzeltenās šūnas maināmas (cenas, izmaksas, peļņa, zemes cena,
+  papildu izmaksas, sortimentu %); sugas un sortimenti bez apjoma paslēpti (formulas paliek); apmales,
+  2 zīmes aiz komata, krāsas pēc apstiprinātā parauga. Dzīvas pārbaudes (Atbilst / Neatbilst) mainās līdz
+  ar labojumiem failā.
+- **Datu pārbaude** (`parbaudes.py`): obligātie lauki, sugu summa = cirtes "Kopā", ciršu summa = kopējais
+  apjoms, sortimentu % = 100 %, sortimentu m³ = sugas m³ (arī akta pašam aprēķinātie m³), platība ≤
+  īpašuma platība, formulas bez kļūdām, kopsavilkums = detalizētie aprēķini, cenas sortimentiem ar apjomu.
+  Nekas netiek aizstāts ar pieņēmumiem. Formulas pārbauda `formulas.py` — neliels Excel formulu
+  aprēķinātājs (bez LibreOffice serverī); tas arī ieraksta aprēķinātās vērtības failā priekšskatījumiem.
+- **Riski** (`apstakli.py`): 13 akta rādītāji; izceļ tos, kas var palielināt izmaksas vai ierobežot
+  darbību (pievešana > 500 m, slikti apstākļi, sezonāla izstrāde, krautuve jāsaskaņo, robežas jāatjauno,
+  sagatavošanas darbi, aizsargjoslas, ierobežojumi, komentāros: mitrs, rises, applūdis, trupe u.c.).
+  Izmaksas netiek mainītas — tiek norādīts, ko pārskatīt.
+- **Standarta cenas**: cilnē "Cenas un izmaksas" — "Saglabāt kā standartu" (datubāzē, iestatījums
+  `gala_vertejums_cenas`, ar vēsturi).
+
 ## Verifikācija pret pamācības piemēru
 
 (Tikai kailcirtes, kā pamācībā. Ar jaunajiem noteikumiem šim īpašumam klāt nāk 5.nog kopšanas cirte, 21 m³.)

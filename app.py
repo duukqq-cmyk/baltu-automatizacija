@@ -7,6 +7,7 @@ Sākuma logā izvēlies moduli:
   3) Leadu atskaites no monday.com
   4) ĢIS karte — cirsmu atzīmēšana, mērījumi un pārrēķins
   5) Cirsmas skice — KML/KMZ/SHP/GeoJSON vai Kartes laukumi -> A4 PDF ar koordinātu tabulu (LKS-92 / LKS-2020)
+  6) Gala vērtējums — apsekošanas akts (Excel) -> gala vērtējuma Excel ar formulām, datu pārbaudi un riskiem
   + Cenrādis (kopīgas cenas, sortimenti, izdevumi, noteikumi) un Saglabātie priekšvērtējumi
 """
 import streamlit as st
@@ -28,8 +29,8 @@ if AUTH:
 elif parole_ieslegta():
     prasit_paroli()  # pagaidu kopīgā parole, kamēr nav iestatīta [auth]
 
-NOSAUKUMI = {"sakums": "Sākums", "mezs": "Meža inventarizācija", "saglabatie": "Saglabātie",
-             "cenradis": "Cenrādis", "ligumi": "Līgumi", "atskaites": "Atskaites",
+NOSAUKUMI = {"sakums": "Sākums", "mezs": "Meža inventarizācija", "gala": "Gala vērtējums",
+             "saglabatie": "Saglabātie", "cenradis": "Cenrādis", "ligumi": "Līgumi", "atskaites": "Atskaites",
              "karte": "Karte", "skice": "Cirsmas skice"}
 lapas = {atsl: st.Page(SADALAS[atsl][2], title=NOSAUKUMI[atsl], icon=nav(atsl), default=atsl == "sakums")
          for atsl in NOSAUKUMI}
