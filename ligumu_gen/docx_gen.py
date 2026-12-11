@@ -114,12 +114,13 @@ def parbaudit_sagatavi(sagatave: bytes, defin: dict) -> list[str]:
     except Exception as e:  # noqa: BLE001
         return [f"Fails nav nolasāms kā Word (.docx) dokuments: {e}"]
     teksts = "\n".join(_p_teksts(p) for p in _visas_rindkopas(doc))
-    vajag = list(OBLIGATIE_MARKIERI)
+    vajag = [m for m in OBLIGATIE_MARKIERI if m != "{{#turpinajums}}" or
+             any(p.get("tips") == "kontakti" for sd in defin["sadalas"] for p in sd["punkti"])]
     for s in defin["sadalas"]:
         vajag.append("{{#punkti:%s}}" % s["id"])
     vajag.append("{{punkts:%s:0}}" % defin["sadalas"][0]["id"])
     kludas = [f"Trūkst marķiera {m}" for m in vajag if m not in teksts]
-    for m in ("{{#rinda:cirsmas}}",):
+    for m in (() if defin.get("zeme") else ("{{#rinda:cirsmas}}",)):
         if m not in teksts:
             kludas.append(f"Trūkst cirsmu tabulas marķiera {m}")
     return kludas
@@ -169,8 +170,12 @@ def generet_ligumu(defin: dict, dati: LigumaDati, rekv: dict, sag: Sagatavots,
         elif pirmais:
             _dzest(pirmais[0])
         for pk in atlikusie:
-            jauna = copy.deepcopy(proto)
-            _uzstadit(jauna, pk.teksts, _bazes_rpr(proto))
+            if pk.limenis == 2 and proto_apaks is not None:   # "3.1.1." — bez Word numerācijas
+                jauna = copy.deepcopy(proto_apaks)
+                _uzstadit(jauna, f"{pk.numurs} {pk.teksts}", _bazes_rpr(proto_apaks))
+            else:
+                jauna = copy.deepcopy(proto)
+                _uzstadit(jauna, pk.teksts, _bazes_rpr(proto))
             proto.addprevious(jauna)
             for nr, t in pk.apakspunkti:
                 if proto_apaks is None:
@@ -481,3 +486,103 @@ def generet_iesniegumu(dati: LigumaDati, rekv: dict, sagatave: bytes | None = No
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+# --- zemes pirkums: iesniegumi VZD un pašvaldībai ---------------------------------------
+IESNIEGUMS_VZD = "iesniegums_vzd.docx"
+IESNIEGUMS_PASVALDIBAI = "iesniegums_pasvaldibai.docx"
+
+
+def _ipasnieki(dati: LigumaDati) -> list:
+    return [p for p in dati.pardeveji if p.vards or p.personas_kods or p.reg_nr] or dati.pardeveji
+
+
+def _paraksta_vards(p) -> str:
+    """Kas paraksta īpašnieka vārdā: "Pēteris Kalns (pilnvarotā persona Jānis Bērziņš)"."""
+    if p.parstavis:
+        amats = p.parstavja_amats or ("valdes loceklis" if p.juridiska else "pilnvarotā persona")
+        return f"{p.vards or T.TUKSS} ({amats} {p.parstavis})"
+    return p.vards or T.TUKSS
+
+
+def _kods(p) -> str:
+    return p.reg_nr if p.juridiska else p.personas_kods
+
+
+def _saglabat(doc) -> bytes:
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def generet_iesniegumu_vzd(dati: LigumaDati, rekv: dict, sagatave: bytes | None = None) -> bytes:
+    """Iesniegums Valsts zemes dienestam — kadastra datu reģistrācija atdalāmajai zemes vienībai."""
+    doc = docx.Document(io.BytesIO(sagatave) if sagatave else os.path.join(SAGATAVJU_MAPE, IESNIEGUMS_VZD))
+    ip = _ipasnieki(dati)
+    pilnv = [p for p in ip if p.parstavis]
+    kontakti = [", ".join(x for x in (f"tālr. {p.talrunis}" if p.talrunis else "",
+                                      f"e-pasts {p.epasts}" if p.epasts else "") if x) for p in ip]
+    _aizpildit_markierus(doc, {
+        "v.vards": "; ".join(p.vards for p in ip if p.vards),
+        "v.kods": "; ".join(_kods(p) for p in ip if _kods(p)),
+        "v.kontakti": "; ".join(k for k in kontakti if k),
+        "v.pilnv_vards": "; ".join(p.parstavis for p in pilnv),
+        "v.pilnv_kods": "; ".join(p.parstavja_kods for p in pilnv if p.parstavja_kods),
+        "v.pilnv_kontakti": "",
+        "v.zv_kadastrs": dati.zv_kadastrs, "v.kadastra_nr": dati.kadastra_nr,
+        "v.paraksta_vards": "; ".join(_paraksta_vards(p) for p in ip),
+        "v.datums": "" if dati.e_paraksts or not dati.datums else T.datums_iss(dati.datums) + ".",
+    })
+    return _saglabat(doc)
+
+
+def _klonet_grupu(doc, markieris: str, vertibas: list[dict], starp_tuksa: bool = False) -> None:
+    """Rindkopas, kas sākas ar markieri (pēc kārtas), atkārto katrai vērtību kopai."""
+    proto = _atrast(doc, markieris)
+    if not proto:
+        return
+    for i, v in enumerate(vertibas):
+        if i and starp_tuksa:
+            tuksa = copy.deepcopy(proto[0])
+            _uzstadit(tuksa, "")
+            proto[0].addprevious(tuksa)
+        for p in proto:
+            n = copy.deepcopy(p)
+            t = _p_teksts(p).replace(markieris, "", 1)
+            for k, x in v.items():
+                t = t.replace("{{" + k + "}}", str(x or ""))
+            _uzstadit(n, t)
+            proto[0].addprevious(n)
+    for p in proto:
+        _dzest(p)
+
+
+def generet_iesniegumu_pasvaldibai(dati: LigumaDati, rekv: dict, sagatave: bytes | None = None) -> bytes:
+    """Iesniegums pašvaldībai — atļauja sadalīt īpašumu un nosaukuma piešķiršana jaunajam īpašumam."""
+    doc = docx.Document(io.BytesIO(sagatave) if sagatave else os.path.join(SAGATAVJU_MAPE, IESNIEGUMS_PASVALDIBAI))
+    t = T.TUKSS
+    ip = _ipasnieki(dati)
+    _klonet_grupu(doc, "{{#ipasnieks}}", [{
+        "o.vards": p.vards or t,
+        "o.kods": (f"Reģ. Nr. {p.reg_nr or t}" if p.juridiska else f"Personas kods {p.personas_kods or t}"),
+        "o.adrese": (f"Jur. adrese: {p.adrese or t}" if p.juridiska else f"Dzīv. {p.adrese or t}"),
+    } for p in ip], starp_tuksa=True)
+    _klonet_grupu(doc, "{{#paraksts}}", [{"o.vards": _paraksta_vards(p)} for p in ip], starp_tuksa=True)
+    platiba = (f"{T.platiba(dati.zv_platiba)} ha ({T.decimals_vardiem(dati.zv_platiba, ', komats, ')})"
+               if dati.zv_platiba else f"{t} ha")
+    teksts = (f"Lūdzu atļaut sadalīt nekustamo īpašumu ar nosaukumu {dati.ipasuma_nosaukums or t}, kas atrodas "
+              f"{dati.pagasts or t} pagastā, {dati.novads or t} novadā, kadastra numurs {dati.kadastra_nr or t}, "
+              f"no pašreizējā nekustamā īpašuma atdalot zemes vienību ar kadastra apzīmējumu "
+              f"{dati.zv_kadastrs or t}, kuras kopējā platība ir {platiba}. No atdalītās zemes vienības "
+              f"sastāvošajam jaunradītajam nekustamajam īpašumam lūdzu piešķirt nosaukumu "
+              f"”{dati.jaunais_nosaukums or '____________________'}”.")
+    _aizpildit_markierus(doc, {
+        "p.adresats": f"{dati.novads or t} novada pašvaldībai", "p.epasts": dati.pasvaldibas_epasts,
+        "p.datums": "Datums skatāms laika zīmogā" if dati.e_paraksts else T.datums_garais(dati.datums),
+        "p.teksts": teksts, "p.lemuma_epasts": rekv.get("iesniegums_epasts", "") or t,
+    })
+    for p in _visas_rindkopas(doc):
+        x = _p_teksts(p)
+        if x.startswith("{{?e}}"):
+            _uzstadit(p, x[6:]) if dati.e_paraksts else _dzest(p)
+    return _saglabat(doc)

@@ -258,3 +258,25 @@ def dala_vardiem(fr) -> str:
     if fr.denominator in _DALAS_DAT and fr.numerator in _SKAITLA_DAT:
         vardi = f" ({_SKAITLA_DAT[fr.numerator]} {_DALAS_DAT[fr.denominator][0 if vsk else 1]})"
     return f"{dala_str(fr)}{vardi} {'domājamajai daļai' if vsk else 'domājamajām daļām'}"
+
+
+def platiba(x) -> str:
+    """20.1 -> "20,1"; 3.0 -> "3"; tukšs -> ""."""
+    if x is None or x == "":
+        return ""
+    t = f"{float(x):.4f}".rstrip("0").rstrip(".")
+    return t.replace(".", ",")
+
+
+def decimals_vardiem(x, komats: str = " komats ") -> str:
+    """20.1 -> "divdesmit komats viens"; 3.25 -> "trīs komats divdesmit pieci"; 3 -> "trīs"."""
+    t = platiba(x)
+    if not t:
+        return ""
+    vesela, _, dala = t.partition(",")
+    rez = skaitlis_vardiem(int(vesela))
+    if dala:
+        nulles = len(dala) - len(dala.lstrip("0"))
+        rez += komats + " ".join(["nulle"] * nulles + ([skaitlis_vardiem(int(dala))] if dala.strip("0") else []))
+    return rez
+

@@ -33,6 +33,9 @@ def generet_paketi(defin: dict, dati: LigumaDati, rekv: dict,
         for ip in dati.ipasumi:
             nos = _dross(ip.nosaukums or ip.kadastra_nr or pamats)
             faili[f"Iesniegums_inventarizacijai_{nos}.docx"] = docx_gen.generet_iesniegumu(dati, rekv, ipasums=ip)
+    if defin.get("zeme"):   # atdalāma zemes vienība — iesniegumi VZD un pašvaldībai
+        faili[f"Iesniegums_VZD_{pamats}.docx"] = docx_gen.generet_iesniegumu_vzd(dati, rekv)
+        faili[f"Iesniegums_pasvaldibai_{pamats}.docx"] = docx_gen.generet_iesniegumu_pasvaldibai(dati, rekv)
     parst = rekv.get("parstavji") or []
     idx = (dati.parakstitaji or [dati.parstavis])[0]
     paraksta_vards = parst[idx].get("paraksta_vards", "") if 0 <= idx < len(parst) else ""

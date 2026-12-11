@@ -359,3 +359,62 @@ def test_vairaki_ipasumi_pirkuma_ligums_un_vecas_definicijas():
     assert len(akti) == 2
     ws = openpyxl.load_workbook(io.BytesIO(faili[[k for k in faili if k.startswith("Izzina")][0]])).active
     assert ws["F22"].value == 65750 and ws["F23"].value == 15000 and "Liepiņas" in ws["C23"].value
+
+
+def _zeme(liz=True, n=1, e=False) -> LigumaDati:
+    p = [Pardevejs("Anna Ozoliņa", "320000-00000", "Meža iela 1", "200", "a@x.lv", "AS Swedbank",
+                   "LV80BANK0000435195001")]
+    if n > 1:
+        p.append(Pardevejs("Pēteris Kalns", "320000-00001", "Liepu iela 2", "", "", "SEB", "LV97UNLA0000000000000",
+                           parstavis="Jānis Bērziņš", parstavja_kods="320000-00002", parstavja_pamats="pilnvaras"))
+    return LigumaDati(veids="zemes_pirkums", e_paraksts=e, datums=date(2026, 12, 11), pardeveji=p,
+                      ipasuma_nosaukums="Ozolkalni", pagasts="Sēlpils", novads="Jēkabpils", kadastra_nr="56760040001",
+                      zg_nodalijums="111", summa=24000, zv_kadastrs="56760040002", zv_platiba=20.1, liz=liz,
+                      altum_summa=850, rajona_tiesa="Zemgales", jaunais_nosaukums="Ozolkalnu mežs",
+                      pasvaldibas_epasts="pasts@x.lv")
+
+
+def test_platiba_vardiem():
+    assert T.platiba(20.1) == "20,1" and T.platiba(3.0) == "3"
+    assert T.decimals_vardiem(20.1) == "divdesmit komats viens"
+    assert T.decimals_vardiem(20.1, ", komats, ") == "divdesmit, komats, viens"
+    assert T.decimals_vardiem(0.05) == "nulle komats nulle pieci"
+
+
+def test_zemes_pirkums_liz_un_apakspunkti():
+    defin = definicija(None, "zemes_pirkums")
+    sag = sagatavot(defin, _zeme(liz=True), REKV)
+    sm = {p.id: p for p in sag.sadalas["samaksa"]}
+    assert "20,1 (divdesmit komats viens) ha" in sag.sadalas["prieksmets"][0].teksts
+    assert "altum" in sm and "**850,00 EUR**" in sm["altum_ieguldijumi"].teksts
+    assert "2.2.punktā" in sm["neizpilde"].teksts and "iin" in sm and "IIN" not in sm["summa"].teksts
+    pk = {p.id: p for p in sag.sadalas["pienakumi"]}
+    assert pk["laulatais"].numurs == "3.1.1." and pk["laulatais"].limenis == 2
+    assert "nav_liz" not in pk and pk["nin"].numurs == "3.1.3." and "2026.gada beigām" in pk["nin"].teksts
+    assert pk["pircejs_apliecina"].numurs == "3.2" and pk["apsekojis"].numurs == "3.2.1."
+    assert "Jēkabpils novada pašvaldībā" in pk["pasvaldiba"].teksts and "Altum lēmums" in pk["nostiprinajums"].teksts
+    assert "trijos identiskos eksemplāros" in sag.sadalas["citi"][-1].teksts
+    assert not [b for b in bridinajumi(_zeme(), REKV, defin) if "cirsm" in b]
+
+    sag2 = sagatavot(defin, _zeme(liz=False, n=2, e=True), REKV)
+    ids = [p.id for s in sag2.sadalas.values() for p in s]
+    assert "altum" not in ids and "pasvaldiba" not in ids and "nav_liz" in ids and "sadalijums" in ids
+    pk2 = {p.id: p for p in sag2.sadalas["pienakumi"]}
+    assert pk2["laulatais"].teksts.startswith("Pārdevēju laulātie piekrīt")
+    assert "(ja tas nepieciešams)" in pk2["izdevumi"].teksts
+    assert "Zemgales rajona tiesas" in sag2.sadalas["citi"][-1].teksts
+
+    faili = generet_paketi(defin, _zeme(liz=False, n=2, e=True), {**REKV, "iesniegums_epasts": "lemumi@x.lv"})
+    assert sorted(faili) == ["Iesniegums_VZD_Ozolkalni.docx", "Iesniegums_pasvaldibai_Ozolkalni.docx",
+                             "Zemes_pirkuma_ligums_Ozolkalni.docx"]
+    lig = docx.Document(io.BytesIO(faili["Zemes_pirkuma_ligums_Ozolkalni.docx"]))
+    t = "\n".join(p.text for p in lig.paragraphs)
+    assert "3.1.1. Pārdevēju laulātie piekrīt" in t and "{" not in t
+    pasv = docx.Document(io.BytesIO(faili["Iesniegums_pasvaldibai_Ozolkalni.docx"]))
+    t = "\n".join(p.text for p in pasv.paragraphs)
+    assert "Jēkabpils novada pašvaldībai" in t and "20,1 ha (divdesmit, komats, viens)" in t
+    assert "”Ozolkalnu mežs”" in t and "lemumi@x.lv" in t and "Pēteris Kalns (pilnvarotā persona Jānis Bērziņš)" in t
+    assert t.count("Personas kods 32000") == 2 and "{{" not in t
+    vzd = docx.Document(io.BytesIO(faili["Iesniegums_VZD_Ozolkalni.docx"]))
+    cel = [c.text for tb in vzd.tables for r in tb.rows for c in r.cells]
+    assert "56760040002" in cel and "Anna Ozoliņa; Pēteris Kalns" in cel and "Jānis Bērziņš" in cel

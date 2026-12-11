@@ -148,8 +148,10 @@ def _punktu_redaktors(defin_id: str, visas: dict) -> None:
         column_config={
             "Sadaļa": st.column_config.SelectboxColumn(options=sadalas, required=True, width="small"),
             "Punkts": st.column_config.TextColumn(required=True, width="small"),
-            "Tips": st.column_config.SelectboxColumn(options=["parasts", "samaksa", "maksajums", "kontakti"], width="small",
-                                                     help="samaksa — zem punkta automātiski 2.2.1., 2.2.2. …; maksajums — "
+            "Tips": st.column_config.SelectboxColumn(options=["parasts", "apakspunkts", "samaksa", "maksajums",
+                                                              "kontakti"], width="small",
+                                                     help="apakspunkts — iepriekšējā punkta apakšpunkts (3.1.1.); "
+                                                          "samaksa — zem punkta automātiski 2.2.1., 2.2.2. …; maksajums — "
                                                           "punkts katram pārdevējam ar viņa summu; kontakti — "
                                                           "pārstāvju rindas"),
             "Variants": st.column_config.TextColumn(width="small"),

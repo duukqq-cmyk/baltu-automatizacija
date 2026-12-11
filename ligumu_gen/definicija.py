@@ -48,6 +48,9 @@ NOSACIJUMI = {
     "viens_ipasnieks": "viens pārdevējs",
     "kopipasums": "vairāki pārdevēji (kopīpašums)",
     "bez_rokas_naudas": "pārdevējam nav rokas naudas",
+    "ar_liz": "zemes pirkums: ir lauksaimniecībā izmantojamā zeme (Altum)",
+    "bez_liz": "zemes pirkums: nav lauksaimniecībā izmantojamās zemes",
+    "fiziska": "vismaz viens pārdevējs ir fiziska persona",
 }
 
 CIRTES_VEIDI_PRIEKSLIGUMS = ["Galvenā cirte", "Kopšanas cirte", "Sanitārā cirte", "Rekonstruktīvā cirte",
@@ -58,6 +61,10 @@ LAUKU_APRAKSTI = {
     "pagasts": "Pagasts", "novads": "Novads", "kadastra_nr": "Īpašuma kadastra Nr.",
     "zg_pagasts": "Zemesgrāmatas pagasts", "zg_nodalijums": "Zemesgrāmatas nodalījuma Nr.",
     "virsmeznieciba": "Virsmežniecība", "nodala": "Virsmežniecības nodaļa",
+    "zv_kadastrs": "Atdalāmās zemes vienības kadastra apzīmējums", "zv_platiba": "Zemes vienības platība, ha",
+    "zv_platiba_vardiem": "Platība vārdiem", "altum_summa": "Altum atlīdzināmie ieguldījumi, EUR",
+    "altum_summa_vardiem": "Altum summa vārdiem", "rajona_tiesa": "Rajona tiesa (zemesgrāmata)",
+    "gads": "Līguma gads", "eksemplari_zg": "\"trijos identiskos eksemplāros\" (pušu skaits + zemesgrāmata)",
     "ip_nosaukums": "Īpašuma nosaukums (vairāki īpašumi)", "ip_pagasts": "Īpašuma pagasts (vairāki īpašumi)",
     "ip_novads": "Īpašuma novads (vairāki īpašumi)", "ip_kadastra_nr": "Īpašuma kadastra Nr. (vairāki īpašumi)",
     "apliecinajumi": "Apliecinājumi (datums + Nr., sagatavots automātiski)",
@@ -445,7 +452,163 @@ CIRSMAS_PRIEKSLIGUMS: dict = {
     ],
 }
 
-NOKLUSETAS_DEFINICIJAS: dict[str, dict] = {d["id"]: d for d in (CIRSMAS_PIRKUMS, CIRSMAS_PRIEKSLIGUMS)}
+def _l2(id_: str, teksts: str, **kw) -> dict:
+    """Apakšpunkts (3.1.1.) iepriekšējam punktam."""
+    return _p(id_, teksts, limenis=2, **kw)
+
+
+ZEMES_PIRKUMS: dict = {
+    "id": "zemes_pirkums",
+    "nosaukums": "Zemes pirkuma līgums (atdalāma zemes vienība)",
+    "sagatave": "zemes_pirkuma_ligums.docx",
+    "faila_prefikss": "Zemes_pirkuma_ligums",
+    "versija": 2,
+    "mape": "Zemes pirkuma līgumi",
+    "zeme": True,              # forma: atdalāmā zemes vienība, LIZ; iesniegumi VZD un pašvaldībai
+    "bez_iin": True,           # IIN par kapitāla pieaugumu deklarē pārdevējs pats
+    "ievads": {**CIRSMAS_PIRKUMS["ievads"],
+               "pircejs": "**{f_nosaukums}**, vienotais reģistrācijas Nr.{f_reg_nr}, juridiskā adrese: {f_adrese}, "
+                          "turpmāk – **Pircējs**, {parstavja_teksts}, turpmāk kopā – Puses, noslēdz šādu pirkuma "
+                          "līgumu:"},
+    "sadalas": [
+        {"id": "prieksmets", "virsraksts": "Līguma priekšmets", "punkti": [
+            _p("pardod", "{Pārdevējs} pārdod un Pircējs pērk zemes vienību {zv_platiba} ({zv_platiba_vardiem}) ha "
+                         "platībā ar kadastra apzīmējumu {zv_kadastrs}, turpmāk – Īpašums. Zemes vienība tiks "
+                         "atdalīta no nekustamā īpašuma, kura nosaukums ir “{ipasuma_nosaukums}”, {pagasts} "
+                         "pagasts, {novads} novads, kadastra Nr. {kadastra_nr}, turpmāk – Nekustamais īpašums."),
+            {"id": "zemesgramata", "varianti": [
+                {"nosaukums": "Viens īpašnieks", "nosacijums": "viens_ipasnieks", "teksts": "{zg_teksts}"},
+                {"nosaukums": "Kopīpašums", "nosacijums": "kopipasums", "teksts":
+                    "{Pārdevējam} uz kopīpašuma tiesību pamata pieder Nekustamais īpašums, {dalas_teksts}. "
+                    "{zg_teksts}"},
+            ]},
+        ]},
+        {"id": "samaksa", "virsraksts": "Pirkuma summas samaksas kārtība", "punkti": [
+            _p("summa", "Īpašuma pirkuma summa ir **{summa} EUR** ({summa_vardiem}), turpmāk – Pirkuma summa."),
+            _p("sadalijums", "{sadalijuma_teksts}", nosacijums="kopipasums", apaks="pa_pardevejiem"),
+            {"id": "samaksa", "tips": "maksajums", "maksajums": "atlikums", "varianti": [
+                {"nosaukums": "Viens pārdevējs", "nosacijums": "viens_ipasnieks", "teksts":
+                    "Pircējs apņemas samaksāt Pirkuma summu Pārdevējam, pārskaitot Pārdevēja {banka} norēķinu "
+                    "kontā Nr. {konts} {termins_vardiem} ({termins}) darba dienu laikā pēc šī līguma "
+                    "parakstīšanas."},
+                {"nosaukums": "Vairāki pārdevēji", "nosacijums": "kopipasums", "teksts":
+                    "Pircējs apņemas samaksāt Pārdevējam pienākošos Pirkuma summas daļu **{atlikums} EUR** "
+                    "({atlikums_vardiem}), pārskaitot Pārdevēja {banka} norēķinu kontā Nr. {konts} "
+                    "{termins_vardiem} ({termins}) darba dienu laikā pēc šī līguma parakstīšanas."},
+            ]},
+            _p("vertiba", "Puses paziņo, ka, noslēdzot šo līgumu, tās labi apzinās Īpašuma vērtību un atsakās celt "
+                          "viena pret otru prasības par šī līguma atcelšanu vai Pirkuma summas maiņu nesamērīgu "
+                          "zaudējumu dēļ."),
+            _p("neizpilde", "Ja Pirkuma summa netiek samaksāta piecu (5) darba dienu laikā pēc {nr:samaksa}.punktā "
+                            "norādītā termiņa iestāšanās, tad šis līgums tiek uzskatīts par atceltu."),
+            _p("iin", "{Pārdevējam} ir zināms, ka saskaņā ar likuma “Par iedzīvotāju ienākuma nodokli” "
+                      "noteikumiem {viņam|viņiem} ir pienākums deklarēt un samaksāt iedzīvotāju ienākuma nodokli, ja "
+                      "no Nekustamā īpašuma atsavināšanas ir gūts kapitāla pieaugums.", nosacijums="fiziska"),
+            {"id": "atmaksa", "varianti": [
+                {"nosaukums": "Ar LIZ", "nosacijums": "ar_liz", "teksts":
+                    "{Pārdevējs} apņemas atmaksāt Pircējam samaksāto Pirkuma summu par Nekustamo īpašumu un citus "
+                    "ar šī līguma noslēgšanu un nostiprināšanu zemesgrāmatā saistītos izdevumus piecu (5) darba "
+                    "dienu laikā pēc Pircēja pieprasījuma, ja, nostiprinot Pircēja īpašuma tiesību, izrādīsies, ka "
+                    "zemesgrāmatā ir reģistrēti Nekustamā īpašuma apgrūtinājumi, kas ir šķērslis Pircēja īpašuma "
+                    "tiesības nostiprināšanai, vai ir nostiprinātas lietu vai saistību tiesības, un mēneša laikā "
+                    "pēc Pircēja brīdinājuma saņemšanas {Pārdevējs} nav {nodrošinājis|nodrošinājuši} minēto "
+                    "apgrūtinājumu dzēšanu."},
+                {"nosaukums": "Bez LIZ", "nosacijums": "bez_liz", "teksts":
+                    "{Pārdevējs} apņemas atmaksāt Pircējam samaksāto Pirkuma summu par Īpašumu un citus ar šī "
+                    "līguma noslēgšanu un nostiprināšanu zemesgrāmatā saistītos izdevumus piecu (5) darba dienu "
+                    "laikā pēc Pircēja pieprasījuma, ja, nostiprinot Pircēja īpašuma tiesību, izrādīsies, ka "
+                    "zemesgrāmatā ir reģistrēti Nekustamā īpašuma apgrūtinājumi, kas ir šķērslis Pircēja īpašuma "
+                    "tiesības nostiprināšanai, vai ir nostiprinātas lietu vai saistību tiesības, un {Pārdevējs} "
+                    "mēneša laikā pēc Pircēja brīdinājuma saņemšanas nav {nodrošinājis|nodrošinājuši} to dzēšanu."},
+            ]},
+            _p("altum", "{Pārdevējs} apņemas atmaksāt Pircējam samaksāto Pirkuma summu par Nekustamo īpašumu, ja "
+                        "Akciju sabiedrība “Attīstības finanšu institūcija Altum”, reģ.nr. 50103744891, turpmāk – "
+                        "Altum, ir pieņēmusi lēmumu izmantot Nekustamā īpašuma pirmpirkuma tiesības.",
+               nosacijums="ar_liz"),
+            _p("altum_ieguldijumi", "Altum kā Latvijas zemes fondam, izmantojot Nekustamā īpašuma pirmpirkuma "
+                                    "tiesības, jāatlīdzina Pircējam arī ar šī Nekustamā īpašuma darījuma "
+                                    "noslēgšanu saistītie Pircēja ieguldījumi, tai skaitā notāra pakalpojumi un "
+                                    "izdevumi saistībā ar Nekustamā īpašuma vizuālo apsekošanu, izpēti un "
+                                    "novērtēšanu, **{altum_summa} EUR** ({altum_summa_vardiem}).",
+               nosacijums="ar_liz"),
+        ]},
+        {"id": "pienakumi", "virsraksts": "Pušu tiesības un pienākumi", "punkti": [
+            _p("pardevejs_apliecina", "{Pārdevējs} apliecina, ka:"),
+            {"id": "laulatais", "limenis": 2, "nosacijums": "fiziska", "varianti": [
+                {"nosaukums": "Laulātais piekrīt", "teksts": "{Pārdevēja} {laulātais piekrīt|laulātie piekrīt} "
+                                                             "Īpašuma pārdošanai;"},
+                {"nosaukums": "Nav laulībā", "teksts": "{Pārdevējs} nav laulībā;"},
+                {"nosaukums": "Nav kopmanta", "teksts": "Nekustamais īpašums nav laulāto kopmanta;"},
+            ]},
+            _l2("brivs", "šī līguma noslēgšanas brīdī Nekustamais īpašums nav nevienam citam atsavināts, ieķīlāts, "
+                         "nodots lietošanā, tas nav apgrūtināts ar parādiem un saistībām, par to nav strīdu tiesā un "
+                         "nepastāv citu šķēršļu tā atsavināšanai;"),
+            _l2("nav_liz", "Īpašuma sastāvā nav lauksaimniecībā izmantojamās zemes;", nosacijums="bez_liz"),
+            _l2("nin", "nekustamā īpašuma nodoklis par periodu līdz {gads}.gada beigām ir samaksāts."),
+            _p("pircejs_apliecina", "Pircējs apliecina, ka:"),
+            _l2("apsekojis", "ir apsekojis Īpašumu, iepazinies ar tā faktisko stāvokli, dabā ierādītajām zemes "
+                             "vienības robežām, un piekrīt to pirkt tādā stāvoklī, kādā tas bija apskates brīdī;"),
+            _l2("pamatkapitals", "Pircēja pamatkapitāls 100 % apmērā pieder vienam Latvijas Republikas pilsonim un "
+                                 "vienai kapitālsabiedrībai, kuras pamatkapitāls 100 % apmērā pieder vienam Latvijas "
+                                 "Republikas pilsonim."),
+            _p("pariet", "Īpašums pāriet Pircēja īpašumā un valdījumā bez īpašām formalitātēm ar tā nostiprināšanas "
+                         "brīdi zemesgrāmatā uz Pircēja vārda."),
+            {"id": "nostiprinajums", "varianti": [
+                {"nosaukums": "Ar LIZ", "nosacijums": "ar_liz", "teksts":
+                    "Puses apņemas nekavējoties pēc Pirkuma summas samaksas un zemes vienības atdalīšanas procesa "
+                    "pabeigšanas, tostarp pašvaldības lēmuma par nosaukuma piešķiršanu saņemšanas un, ja "
+                    "nepieciešams, aktualizēta zemes robežu plāna sagatavošanas, parakstīt nostiprinājuma lūgumu "
+                    "par Īpašuma īpašuma tiesību nostiprināšanu uz Pircēja vārda. Iesniedzot nostiprinājuma "
+                    "lūgumu zemesgrāmatā, tam pievienojams Altum lēmums, kas apliecina Altum atteikšanos izmantot "
+                    "Nekustamā īpašuma pirmpirkuma tiesības."},
+                {"nosaukums": "Bez LIZ", "nosacijums": "bez_liz", "teksts":
+                    "Puses apņemas nekavējoties pēc Pirkuma summas samaksas un zemes vienības atdalīšanas procesa "
+                    "pabeigšanas, tostarp pašvaldības lēmuma par nosaukuma piešķiršanu saņemšanas un, ja "
+                    "nepieciešams, aktualizēta zemes robežu plāna sagatavošanas, parakstīt nostiprinājuma lūgumu "
+                    "par Īpašuma īpašuma tiesību nostiprināšanu uz Pircēja vārda."},
+            ]},
+            {"id": "izdevumi", "varianti": [
+                {"nosaukums": "Ar LIZ", "nosacijums": "ar_liz", "teksts":
+                    "Visus izdevumus, kas saistīti ar īpašuma tiesības nostiprināšanu zemesgrāmatā uz Pircēja "
+                    "vārda, tai skaitā valsts un kancelejas nodevu, un zemes vienības atdalīšanu apmaksā Pircējs."},
+                {"nosaukums": "Bez LIZ", "nosacijums": "bez_liz", "teksts":
+                    "Visus izdevumus, kas saistīti ar īpašuma tiesības nostiprināšanu zemesgrāmatā uz Pircēja "
+                    "vārda, tai skaitā valsts un kancelejas nodevu, un zemes vienības atdalīšanu (ja tas "
+                    "nepieciešams) apmaksā Pircējs."},
+            ]},
+            _p("pasvaldiba", "Pircējs trīs (3) darba dienu laikā pēc šī līguma noslēgšanas iesniegs {novads} novada "
+                             "pašvaldībā dokumentus nosūtīšanai Altum lēmuma pieņemšanai par atteikšanos no "
+                             "Nekustamā īpašuma pirmpirkuma tiesībām.", nosacijums="ar_liz"),
+        ]},
+        {"id": "citi", "virsraksts": "Citi noteikumi", "punkti": [
+            _p("speks", "Šis līgums stājas spēkā tā parakstīšanas brīdī un ir spēkā līdz pilnīgai Pušu saistību "
+                        "izpildei vai līguma atcelšanai saskaņā ar līguma noteikumiem."),
+            _p("grozijumi", "Jebkuri šī līguma grozījumi, papildinājumi izdarāmi tikai Pusēm rakstiski vienojoties. "
+                            "Tie stājas spēkā pēc to parakstīšanas un ir šī līguma neatņemama sastāvdaļa."),
+            _p("regulejums", "Attiecības, kas nav atrunātas šajā līgumā, tiek regulētas saskaņā ar Latvijas "
+                             "Republikas normatīvajiem tiesību aktiem. Strīdi starp Pusēm tiek atrisināti "
+                             "savstarpējas vienošanās ceļā. Gadījumā, ja Puses nespēj vienoties, strīdi tiek risināti "
+                             "Latvijas Republikas tiesā saskaņā ar Latvijas Republikā spēkā esošo normatīvo aktu "
+                             "noteikumiem."),
+            _p("saprotams", "Parakstot šo līgumu, Puses apliecina, ka tām ir saprotams šī līguma saturs, nozīme un "
+                            "sekas, tas noslēgts labprātīgi un atbilstoši abu Pušu interesēm."),
+            {"id": "eksemplari", "varianti": [
+                {"nosaukums": "Klātienē", "nosacijums": "klatiene", "teksts":
+                    "Šis līgums ir sagatavots {eksemplari_zg} latviešu valodā, pa vienam eksemplāram katrai no "
+                    "Pusēm, viens iesniedzams {rajona_tiesa} rajona tiesas zemesgrāmatā. Visiem eksemplāriem ir "
+                    "vienāds juridiskais spēks."},
+                {"nosaukums": "Elektroniski", "nosacijums": "e_paraksts", "teksts":
+                    "Šo līgumu Puses paraksta ar drošu elektronisko parakstu, kurš satur laika zīmogu. Līguma "
+                    "parakstīšanas datums ir pēdējā pievienotā droša elektroniskā paraksta un tā laika zīmoga "
+                    "datums. Līgums iesniedzams {rajona_tiesa} rajona tiesas zemesgrāmatā."},
+            ]},
+        ]},
+    ],
+}
+
+
+NOKLUSETAS_DEFINICIJAS: dict[str, dict] = {d["id"]: d for d in (CIRSMAS_PIRKUMS, CIRSMAS_PRIEKSLIGUMS,
+                                                                 ZEMES_PIRKUMS)}
 
 NOKLUSETIE_REKVIZITI: dict = {
     "nosaukums": "SIA “BALTU KOKS”",
@@ -540,7 +703,8 @@ def uz_tabulu(defin: dict) -> list[dict]:
     for s in defin["sadalas"]:
         for p in s["punkti"]:
             for v in p["varianti"]:
-                rindas.append({"Sadaļa": s["id"], "Punkts": p["id"], "Tips": p.get("tips") or TIPS_PARASTS,
+                tips = "apakspunkts" if p.get("limenis") == 2 else (p.get("tips") or TIPS_PARASTS)
+                rindas.append({"Sadaļa": s["id"], "Punkts": p["id"], "Tips": tips,
                                "Variants": v.get("nosaukums", ""),
                                "Nosacījums": v.get("nosacijums") or BEZ_NOSACIJUMA,
                                "Teksts": v.get("teksts", "")})
@@ -563,8 +727,11 @@ def no_tabulas(defin: dict, rindas: list[dict]) -> dict:
         if p is None:
             # punkta papildu atslēgas (piem. "maksajums") paliek no esošās definīcijas
             orig = next((x for sd in defin["sadalas"] for x in sd["punkti"] if x["id"] == pid), {})
-            p = {**{k: v for k, v in orig.items() if k not in ("id", "varianti", "tips")}, "id": pid, "varianti": []}
-            if _tukss(r.get("Tips")):
+            p = {**{k: v for k, v in orig.items() if k not in ("id", "varianti", "tips", "limenis")}, "id": pid,
+                 "varianti": []}
+            if _tukss(r.get("Tips")) == "apakspunkts":
+                p["limenis"] = 2
+            elif _tukss(r.get("Tips")):
                 p["tips"] = _tukss(r["Tips"])
             s["punkti"].append(p)
         v = {"nosaukums": str(r.get("Variants") or "").strip() or f"Variants {len(p['varianti']) + 1}",

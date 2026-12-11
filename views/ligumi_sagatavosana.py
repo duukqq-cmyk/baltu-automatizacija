@@ -27,7 +27,7 @@ ss = st.session_state
 AUTO = "Automātiski"
 # varianti, kurus nosaka formas dati (izvēle nav vajadzīga)
 AUTO_NOSACIJUMI = {"ar_rokas_naudu", "bez_rokas_naudas", "vairaki_ipasumi", "viens_ipasums", "kopipasums",
-                   "viens_ipasnieks"}
+                   "viens_ipasnieks", "ar_liz", "bez_liz"}
 
 # pārdevēja kartītes lauki: lg_p_<uid>_<lauks>
 PARD_LAUKI = {"tips": "fiziska", "vards": "", "personas_kods": "", "reg_nr": "", "adrese": "", "talrunis": "",
@@ -168,11 +168,12 @@ def _dati(defin: dict) -> LigumaDati:
     aktivi = [i for i, p in enumerate(pard) if any([p.vards, p.personas_kods, p.reg_nr, p.adrese, p.konts])]
     pard_uid = [pard_uid[i] for i in aktivi] if aktivi else pard_uid[:1]
     pard = [pard[i] for i in aktivi] or [Pardevejs()]
-    vairaki_ip = bool(ss.get("lg_ip_ids"))
+    ip_ids = [] if defin.get("zeme") else list(ss.get("lg_ip_ids", []))
+    vairaki_ip = bool(ip_ids)
     citi = [Ipasums(**{k: _s(ss.get(f"lg_ip_{u}_{k}")) for k in IP_LAUKI}, cirsmas=_cirsmas(f"lgt_cirsmas_{u}"),
                     summa=_num(ss.get(f"lg_ip_{u}_summa")), rokas_nauda=_num(ss.get(f"lg_ip_{u}_rokas")),
                     dalas=[_s(ss.get(f"lg_ip_{u}_dala_{pu}")) for pu in pard_uid])
-            for u in ss.get("lg_ip_ids", [])]
+            for u in ip_ids]
     ipasuma_summa = _num(ss.get("lg_ipasuma_summa")) if vairaki_ip else None
     summa = (round(sum(x or 0 for x in [ipasuma_summa] + [c.summa for c in citi]), 2) or None) if vairaki_ip \
         else (ss.get("lg_summa") or None)
@@ -204,6 +205,10 @@ def _dati(defin: dict) -> LigumaDati:
         apliecinajumi=apl or [Apliecinajums()], cirsmas=cirs, summa=summa,
         ipasuma_summa=ipasuma_summa, rokas_kopa=_num(ss.get("lg_rokas_kopa")),
         dalas=[_s(ss.get(f"lg_dala_{pu}")) for pu in pard_uid], citi_ipasumi=citi,
+        zv_kadastrs=_s(ss.get("lg_zv_kadastrs")), zv_platiba=_num(ss.get("lg_zv_platiba")),
+        jaunais_nosaukums=_s(ss.get("lg_jaunais_nosaukums")), liz=bool(defin.get("zeme")) and bool(ss.get("lg_liz")),
+        altum_summa=_num(ss.get("lg_altum_summa")), rajona_tiesa=_s(ss.get("lg_rajona_tiesa")),
+        pasvaldibas_epasts=_s(ss.get("lg_pasvaldibas_epasts")),
         prieksligums=bool(defin.get("rokas_nauda_vienmer")) or ss.get("lg_prieksligums", False),
         prieksliguma_datums=ss.get("lg_prieksliguma_datums"),
         termins=int(ss.get("lg_termins", 10)), saskanojuma_dienas=int(ss.get("lg_saskanojuma_dienas", 10)),
@@ -464,7 +469,7 @@ def _rindas(lauki: list, kolonnas: int = 4) -> None:
             f(kol)
 
 
-def _pardeveja_kartite(n: int, uid: str, vairaki: bool, akts: bool) -> None:
+def _pardeveja_kartite(n: int, uid: str, vairaki: bool, akts: bool, iin: bool = True) -> None:
     k = lambda x: f"lg_p_{uid}_{x}"  # noqa: E731
     for lauks, v in PARD_LAUKI.items():
         ss.setdefault(k(lauks), v)
@@ -491,13 +496,13 @@ def _pardeveja_kartite(n: int, uid: str, vairaki: bool, akts: bool) -> None:
         c[2].text_input("Banka", key=k("banka"))
         c[3].text_input("Konta Nr.", key=k("konts"))
         lauki = []   # trešā rinda — tikai vajadzīgie lauki, bez tukšām vietām
-        if not jur:
+        if not jur and iin:
             lauki.append(lambda c: c.selectbox("IIN", [True, False], key=k("ietur_iin"),
                                                format_func=lambda x: "Ietur" if x else "Neietur"))
             if akts:
                 lauki.append(lambda c: c.text_input("Iepirkuma akta Nr.", key=k("akta_nr"), placeholder="15/26"))
         _rindas(lauki)
-        if jur:
+        if jur and iin:
             st.caption("Juridiskai personai IIN neietur" + ("; akts un izziņa netiek veidoti." if akts else "."))
         if not jur:
             st.toggle("Pārdevēju pārstāv pilnvarotā persona", key=k("ir_parstavis"))
@@ -713,6 +718,77 @@ def _lidzigi_mape(nosaukums: str | None) -> None:
                   use_container_width=True, help="Atver saglabāto līgumu (šīs formas dati tiks aizstāti).")
 
 
+def _pasvaldibu_epasti(rekv: dict) -> dict:
+    return {k.lower(): v for k, v in (rekv.get("pasvaldibu_epasti") or {}).items()}
+
+
+def _zemes_bloks(defin: dict, rekv: dict) -> None:
+    """Zemes pirkums: nekustamais īpašums, no kura atdala zemes vienību; LIZ; dati iesniegumiem."""
+    with st.container(border=True):
+        st.markdown("#### :material/landscape: Nekustamais īpašums un atdalāmā zemes vienība")
+        c = st.columns(4, vertical_alignment="bottom")
+        c[0].text_input("Īpašuma nosaukums", key="lg_ipasuma_nosaukums", placeholder="Mežpurvi")
+        c[1].text_input("Pagasts", key="lg_pagasts", placeholder="bez vārda “pagasts”")
+        c[2].text_input("Novads", key="lg_novads", placeholder="bez vārda “novads”")
+        c[3].text_input("Kadastra Nr.", key="lg_kadastra_nr")
+        _lidzigi_mape(ss.get("lg_ipasuma_nosaukums"))
+        ss.setdefault("lg_liz", False)
+        _rindas([
+            lambda c: c.text_input("ZG pagasts", key="lg_zg_pagasts", placeholder=ss.get("lg_pagasts") or "= pagasts",
+                                   help="Zemesgrāmatas pagasts; tukšs — tas pats, kas īpašuma pagasts."),
+            lambda c: c.text_input("ZG nodalījuma Nr.", key="lg_zg_nodalijums"),
+            lambda c: c.text_input("Rajona tiesa", key="lg_rajona_tiesa", placeholder="Zemgales",
+                                   help="“… iesniedzams Zemgales rajona tiesas zemesgrāmatā”"),
+            lambda c: c.selectbox("Lauksaimniecības zeme", [False, True], key="lg_liz",
+                                  format_func=lambda x: "Ir LIZ (Altum)" if x else "Nav LIZ",
+                                  help="Ja īpašumā ir lauksaimniecībā izmantojamā zeme — līgumā Altum "
+                                       "pirmpirkuma tiesību punkti."),
+        ])
+        epasti = _pasvaldibu_epasti(rekv)
+        if not _s(ss.get("lg_pasvaldibas_epasts")) and epasti.get(_s(ss.get("lg_novads")).lower()):
+            ss.lg_pasvaldibas_epasts = epasti[_s(ss.lg_novads).lower()]
+        ss.setdefault("lg_zv_platiba", None)
+        nos = _s(ss.get("lg_ipasuma_nosaukums"))
+        lauki = [
+            lambda c: c.text_input("Zemes vienības kad. apz.", key="lg_zv_kadastrs",
+                                   help="Atdalāmās zemes vienības kadastra apzīmējums"),
+            lambda c: c.number_input("Platība, ha", min_value=0.0, step=0.1, format="%.2f", key="lg_zv_platiba"),
+            lambda c: c.text_input("Jaunā īpašuma nosaukums", key="lg_jaunais_nosaukums",
+                                   placeholder=f"{nos} mežs" if nos else "tukšs — ierakstīs paši",
+                                   help="Pašvaldības iesniegumam. Tukšs — iesniegumā paliek vieta, ko aizpildīt."),
+            lambda c: c.text_input("Pašvaldības e-pasts", key="lg_pasvaldibas_epasts",
+                                   help="Iesniegumam pašvaldībai; atceras katram novadam."),
+        ]
+        pard = _pard_ids()
+        if len(pard) > 1:
+            for n, pu in enumerate(pard, 1):
+                vards = _s(ss.get(f"lg_p_{pu}_vards"))
+                lauki.append(lambda c, pu=pu, n=n, vards=vards: c.text_input(
+                    f"Daļa — {vards or f'{n}. pārdevējs'}", key=f"lg_dala_{pu}", placeholder=f"1/{len(pard)}",
+                    help="Domājamā daļa no īpašuma (1/2, 1/3, 0,25 …). Tukšs — visiem vienādās daļās."))
+        _rindas(lauki)
+
+
+def _atcereties_pasvaldibu(rekv: dict, dati: LigumaDati) -> None:
+    """Pašvaldības e-pastu saglabā rekvizītos (nākamreiz aizpildīsies pats)."""
+    if not (dati.novads and dati.pasvaldibas_epasts):
+        return
+    epasti = dict(rekv.get("pasvaldibu_epasti") or {})
+    if epasti.get(dati.novads) == dati.pasvaldibas_epasts:
+        return
+    g = glabatuve()
+    if g is None:
+        return
+    from ligumu_gen.definicija import ATSLEGA_REKVIZITI
+    epasti[dati.novads] = dati.pasvaldibas_epasts
+    try:
+        g.saglabat_iestatijumu(ATSLEGA_REKVIZITI, {**rekv, "pasvaldibu_epasti": epasti}, _autors())
+        for k in ("ligumi_def", "ligumi_rekv", "ligumi_def_meta", "ligumi_word"):   # ieladet() no jauna
+            ss.pop(k, None)
+    except Exception:  # noqa: BLE001 — nav kritiski
+        pass
+
+
 def _ipasuma_bloks(defin: dict, rekv: dict) -> None:
     pirkums = bool(defin.get("apliecinajumi"))
     ids = list(ss.get("lg_ip_ids", []))
@@ -762,7 +838,7 @@ def _samaksas_bloks(defin: dict, rekv: dict) -> None:
         for k, v in (("lg_summa", None), ("lg_termins", 10), ("lg_rokas_termins", 10), ("lg_rokas_kopa", None),
                      ("lg_saskanojuma_dienas", 10), ("lg_prieksliguma_datums", None), ("lg_prieksligums", False)):
             ss.setdefault(k, v)
-        vairaki = bool(ss.get("lg_ip_ids"))
+        vairaki = bool(ss.get("lg_ip_ids")) and not defin.get("zeme")
         dati = _dati(defin)
         lauki = []
         if vairaki:
@@ -773,7 +849,16 @@ def _samaksas_bloks(defin: dict, rekv: dict) -> None:
             lauki.append(lambda c: c.number_input("Pirkuma summa, EUR", min_value=0.0, step=100.0, format="%.2f",
                                                   key="lg_summa"))
         rokas = bool(defin.get("rokas_nauda_vienmer") or ss.get("lg_prieksligums"))
-        if defin.get("rokas_nauda_vienmer"):
+        if defin.get("zeme"):
+            lauki.append(lambda c: c.number_input("Samaksas termiņš, d.d.", min_value=1, max_value=90,
+                                                  key="lg_termins", help="Darba dienas pēc līguma parakstīšanas."))
+            if ss.get("lg_liz"):
+                ss.setdefault("lg_altum_summa", None)
+                lauki.append(lambda c: c.number_input("Altum atlīdzināmie ieguldījumi, EUR", min_value=0.0,
+                                                      step=50.0, format="%.2f", key="lg_altum_summa",
+                                                      help="Notārs, apsekošana, izpēte, novērtēšana — ja Altum "
+                                                           "izmanto pirmpirkuma tiesības."))
+        elif defin.get("rokas_nauda_vienmer"):
             if not vairaki:
                 lauki.append(lambda c: c.number_input("Rokas nauda, EUR", min_value=0.0, step=100.0, format="%.2f",
                                                       key="lg_rokas_kopa", help="Kopā visiem pārdevējiem."))
@@ -796,14 +881,16 @@ def _samaksas_bloks(defin: dict, rekv: dict) -> None:
                                                           format="%.2f", key="lg_rokas_kopa",
                                                           help="Kopā visiem pārdevējiem."))
         _rindas(lauki)
-        if dati.summa:
+        if dati.summa and (not defin.get("bez_iin") or dati.daudzskaitlis):
             maks = sagatavot(defin, dati, rekv).maksajumi
             r = [{"Pārdevējs": p.vards or "—", "Summa": T.eiro(m.summa), "IIN": T.eiro(m.iin),
                   "Rokas nauda": T.eiro(m.rokas_nauda), "Pārskaitīt": T.eiro(m.atlikums)}
                  for p, m in zip(dati.pardeveji, maks)]
-            if not dati.prieksligums:
-                for x in r:
+            for x in r:
+                if not dati.prieksligums:
                     x.pop("Rokas nauda")
+                if defin.get("bez_iin"):
+                    x.pop("IIN")
             st.dataframe(pd.DataFrame(r), hide_index=True, use_container_width=True)
 
 
@@ -871,12 +958,16 @@ def lapa() -> None:
         st.markdown("#### :material/person: Pārdevēji")
         ids = _pard_ids()
         for n, uid in enumerate(ids, 1):
-            _pardeveja_kartite(n, uid, len(ids) > 1, bool(defin.get("akts_un_izzina")))
+            _pardeveja_kartite(n, uid, len(ids) > 1, bool(defin.get("akts_un_izzina")), not defin.get("bez_iin"))
         st.button(":material/person_add: Pievienot pārdevēju", on_click=_pievienot_pardeveju)
 
-    _ipasuma_bloks(defin, rekv)
+    if defin.get("zeme"):
+        _zemes_bloks(defin, rekv)
+    else:
+        _ipasuma_bloks(defin, rekv)
     _samaksas_bloks(defin, rekv)
-    _kontaktu_bloks(defin, rekv)
+    if any(p.get("tips") == "kontakti" for s in defin["sadalas"] for p in s["punkti"]):
+        _kontaktu_bloks(defin, rekv)
 
     dati = _dati(defin)
     with st.expander(":material/format_list_numbered: Līguma punkti — varianti, labojumi, priekšskatījums"):
@@ -885,8 +976,8 @@ def lapa() -> None:
 
     sag = sagatavot(defin, dati, rekv)
     sakts = bool(dati.summa or dati.ipasuma_nosaukums or dati.vairaki_ipasumi or any(p.vards for p in dati.pardeveji))
-    bridin = bridinajumi(dati, rekv) if sakts else []   # tukšai formai brīdinājumus nerāda
-    trukst = [LAUKU_APRAKSTI.get(x, x) for x in sag.trukst]
+    bridin = bridinajumi(dati, rekv, defin) if sakts else []   # tukšai formai brīdinājumus nerāda
+    trukst = [LAUKU_APRAKSTI.get(x, x) for x in sag.trukst if not x.endswith("_vardiem")]
     if trukst and sakts:
         bridin.append("Neaizpildīts (dokumentā būs ________): " + ", ".join(dict.fromkeys(trukst)))
     if bridin:
@@ -900,6 +991,8 @@ def lapa() -> None:
             if ar_pdf:
                 faili.update(uz_pdf(faili))
         ss.lgr_faili = faili
+        if defin.get("zeme"):
+            _atcereties_pasvaldibu(rekv, dati)
         if glabatuve() is not None and _saglabat_mape(defin, dati, "sagatavots"):
             st.toast("Saglabāts Līgumu mapē", icon=":material/folder:")
     _rezultati(dati)

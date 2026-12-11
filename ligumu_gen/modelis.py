@@ -110,6 +110,14 @@ class LigumaDati:
     rokas_kopa: float | None = None          # 1. īpašuma (vai vienīgā) rokas nauda kopā
     dalas: list[str] = field(default_factory=list)                # 1. īpašuma domājamās daļas
     citi_ipasumi: list[Ipasums] = field(default_factory=list)    # 2., 3. … īpašums
+    # zemes pirkums (atdalāma zemes vienība)
+    zv_kadastrs: str = ""                    # atdalāmās zemes vienības kadastra apzīmējums
+    zv_platiba: float | None = None          # ha
+    jaunais_nosaukums: str = ""              # jaunā īpašuma nosaukums (pašvaldības iesniegumā)
+    liz: bool = False                        # sastāvā ir lauksaimniecībā izmantojamā zeme -> Altum
+    altum_summa: float | None = None         # Pircēja ieguldījumi, ko atlīdzina Altum
+    rajona_tiesa: str = ""                   # "Latgales" -> "Latgales rajona tiesas zemesgrāmatā"
+    pasvaldibas_epasts: str = ""
 
     @property
     def daudzskaitlis(self) -> bool:
@@ -224,8 +232,9 @@ def maksajumi(dati: LigumaDati, rekv: dict) -> list[Maksajums]:
     return rez
 
 
-def bridinajumi(dati: LigumaDati, rekv: dict) -> list[str]:
+def bridinajumi(dati: LigumaDati, rekv: dict, defin: dict | None = None) -> list[str]:
     """Pārbaudes pirms ģenerēšanas (ģenerēt drīkst arī ar brīdinājumiem)."""
+    zeme = bool(defin and defin.get("zeme"))
     b = []
     if not dati.summa:
         b.append("Nav norādīta Pirkuma summa.")
@@ -249,7 +258,7 @@ def bridinajumi(dati: LigumaDati, rekv: dict) -> list[str]:
     for m, p in zip(maksajumi(dati, rekv), dati.pardeveji):
         if m.atlikums < 0:
             b.append(f"{p.vards or 'Pārdevējs'}: rokas nauda un IIN pārsniedz summu.")
-    for j, ip in enumerate(dati.ipasumi, 1):
+    for j, ip in enumerate([] if zeme else dati.ipasumi, 1):
         if not any(c.kadastrs or c.kvartals or c.nogabals for c in ip.cirsmas):
             b.append(f"Nav aizpildīta {j}. īpašuma cirsmu tabula." if dati.vairaki_ipasumi
                      else "Nav aizpildīta cirsmu tabula.")
@@ -348,6 +357,12 @@ def kopejie_lauki(dati: LigumaDati, rekv: dict, maks: list[Maksajums] | None = N
         "kontakts_epasts": dati.kontakts_epasts,
         "f_nosaukums": rekv.get("nosaukums", ""), "f_reg_nr": rekv.get("reg_nr", ""),
         "f_adrese": rekv.get("adrese", ""), "parstavja_teksts": p.get("teksts", ""),
+        "zv_kadastrs": dati.zv_kadastrs, "zv_platiba": T.platiba(dati.zv_platiba),
+        "zv_platiba_vardiem": T.decimals_vardiem(dati.zv_platiba) if dati.zv_platiba else "",
+        "altum_summa": T.eiro(dati.altum_summa) if dati.altum_summa else "",
+        "altum_summa_vardiem": T.eiro_vardiem(dati.altum_summa) if dati.altum_summa else "",
+        "rajona_tiesa": dati.rajona_tiesa, "gads": (dati.datums or date.today()).year,
+        "eksemplari_zg": T.eksemplaros(len(dati.pardeveji) + 2),
     }
 
 
@@ -384,7 +399,9 @@ def aktivie_nosacijumi(dati: LigumaDati) -> set[str]:
             "prieksligums" if dati.prieksligums else "bez_prieksliguma",
             "taksacija" if dati.taksacija else "bez_taksacijas",
             "vairaki_ipasumi" if dati.vairaki_ipasumi else "viens_ipasums",
-            "kopipasums" if dati.daudzskaitlis else "viens_ipasnieks"}
+            "kopipasums" if dati.daudzskaitlis else "viens_ipasnieks",
+            "ar_liz" if dati.liz else "bez_liz"} | \
+        ({"fiziska"} if any(not p.juridiska for p in dati.pardeveji) else set())
 
 
 def izveletais_variants(punkts: dict, dati: LigumaDati, papildu: set[str] | None = None) -> dict:
@@ -409,6 +426,7 @@ class Punkts:
     numurs: str                   # "2.2"
     teksts: str
     apakspunkti: list[tuple[str, str]] = field(default_factory=list)   # (numurs, teksts)
+    limenis: int = 1              # 2 — iepriekšējā punkta apakšpunkts ("3.1.1."), Word bez numerācijas
     turpinajumi: list[str] = field(default_factory=list)
 
 
@@ -488,6 +506,10 @@ def sagatavot(defin: dict, dati: LigumaDati, rekv: dict) -> Sagatavots:
         dati = replace(dati, prieksligums=True)
     if not defin.get("taksacija") and dati.taksacija:
         dati = replace(dati, taksacija=False)
+    if defin.get("bez_iin"):   # zemes pirkums — IIN deklarē pārdevējs pats
+        dati = replace(dati, pardeveji=[replace(p, ietur_iin=False) for p in dati.pardeveji])
+    if not defin.get("zeme") and dati.liz:
+        dati = replace(dati, liz=False)
     trukst: list[str] = []
     dsk = dati.daudzskaitlis
     maks = maksajumi(dati, rekv)
@@ -515,9 +537,16 @@ def sagatavot(defin: dict, dati: LigumaDati, rekv: dict) -> Sagatavots:
     rokas_nr: dict[int, str] = {}
     for sn, s in enumerate(defin["sadalas"], 1):
         k = 0
+        k2 = 0   # 2. līmeņa punktu skaitītājs
         for p in s["punkti"]:
             if p["id"] in dati.izslegti or (p.get("nosacijums") and p["nosacijums"] not in aktivie):
                 continue
+            if p.get("limenis") == 2 and k:
+                k2 += 1
+                plans.append((sn, f"{sn}.{k}.{k2}.", p, None, ""))
+                numuri.setdefault(p["id"], f"{sn}.{k}.{k2}")
+                continue
+            k2 = 0
             if p.get("tips") == "maksajums":   # punkts katram pārdevējam (ja summa > 0)
                 for i, m in enumerate(maks):
                     if _maksajuma_summa(p.get("maksajums"), m) == 0:
@@ -557,7 +586,7 @@ def sagatavot(defin: dict, dati: LigumaDati, rekv: dict) -> Sagatavots:
             sadalas[sid].append(Punkts(p["id"], nr, tekst))
             continue
         tekst = T.aizpildit(dati.labojumi.get(p["id"]) or izveletais_variants(p, dati)["teksts"], lauki, dsk, trukst)
-        pk = Punkts(p["id"], nr, tekst)
+        pk = Punkts(p["id"], nr, tekst, limenis=2 if nr.endswith(".") else 1)
         if p.get("apaks"):
             pk.apakspunkti = _apaks_generets(p["apaks"], nr, dati, maks)
         if p.get("tips") == "samaksa":
