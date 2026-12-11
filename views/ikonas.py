@@ -16,6 +16,7 @@ SADALAS: dict[str, tuple[str, str, str]] = {
     "ligumi":     ("description", "#7C3AED", "views/ligumi.py"),
     "atskaites":  ("bar_chart",   "#DB2777", "views/atskaites.py"),
     "karte":      ("map",         "#2563EB", "views/karte.py"),
+    "skice":      ("draw",        "#ff4b4b", "views/skice.py"),   # cirsmas (kailcirtes) krāsa kā Kartē
 }
 
 # Cirtes veidu krāsas (sakrīt ar kartes statusiem karte/geometrija.STATUSI)

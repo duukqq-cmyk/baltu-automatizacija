@@ -244,6 +244,29 @@ Demo režīms (`atskaites/demo.py`) ļauj sadaļu izmēģināt bez tokena.
 - **Ierobežojumi (beta)** — objekti glabājas pārlūka sesijā (saglabāšanai — KML eksports); nogabalu
   ģeometrija no WMS nav nolasāma, tāpēc laukums nogabalam tiek piesaistīts manuāli.
 
+## 5. modulis: ✏️ Cirsmas skice
+
+Sadaļa **Cirsmas skice** (`views/skice.py`, loģika `skice/`) — cirsmas robeža → A4 PDF skice ar
+virsotņu koordinātu tabulu, mērogā, ar ziemeļu bultu, lineāro mērogu un apliecinājumu.
+
+- **Ievade:** KML / KMZ (poligoni ar caurumiem, MultiGeometry, līnijas un GPS trases `gx:Track`;
+  ja failā ir tikai punkti — kontūra no tiem), SHP (ZIP vai atsevišķi faili; LKS-92 abi varianti —
+  False Northing −6 000 000 un 0, LKS-2020, WGS84; bez `.prj` — pēc koordinātām), GeoJSON, kā arī
+  **laukumi no Kartes** (nolasa `karte_objekti`, Karti nemaina). Kvartālu, nogabalu, kadastru un
+  īpašumu ņem no atribūtiem vai nosaukuma (`12/5`, `kv. 12 nog. 6, 7`, `3.kv. 12`).
+- **Koordinātas:** LKS-92 TM vai **LKS-2020 TM** — pārrēķins ar LĢIA oficiālo NTv2 virsmu
+  `dati/lks/LKS92toLKS2020NTv2.gsb` (2023-07-11), bez interneta; pārbaudīts pret PROJ. Tabulā X/Y
+  secību var mainīt; zem tabulas norādīta sistēma.
+- **Kontūra:** numerācija pulksteņrādītāja virzienā no ZR stūra (vai kā failā), bez atkārtota beigu
+  punkta; vienkāršošana GPS trasēm (Duglass–Pekers, brīdina, ja platība mainās > 0,5 %); pārbaudes —
+  robeža krusto sevi, nenoslēgta līnija, kadastrā ne 11 cipari, ārpus Latvijas.
+- **Mērogs:** līdz 1 ha 1:5000, virs 1 ha 1:10000; ja neietilpst — automātiski sīkāks. Gara tabula
+  sadalās divās kolonnās vai turpinās nākamajā lapā.
+- **Fona karte:** LVM GEO ortofoto vai topokarte, virsū kadastra robežas / VMD nogabali (tie paši slāņi
+  kā Kartē, `karte/slani.py`); pieprasa serveris, ja vajag — caur `VZD_PROXY`.
+- **Rezultāts:** PDF (viena vai visas cirsmas vienā failā), SHP slānis (visas cirsmas ar platību un
+  atribūtiem, izvēlētajā sistēmā) un koordinātas CSV. Nākamās cirsmas manto aizpildītos laukus.
+
 ## Verifikācija pret pamācības piemēru
 
 (Tikai kailcirtes, kā pamācībā. Ar jaunajiem noteikumiem šim īpašumam klāt nāk 5.nog kopšanas cirte, 21 m³.)

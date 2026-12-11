@@ -6,6 +6,7 @@ Sākuma logā izvēlies moduli:
   2) Līgumi — sagatavošana no formas (Cirsmas pirkuma līgums, akts, izziņa) un datu izvilkšana no PDF
   3) Leadu atskaites no monday.com
   4) ĢIS karte — cirsmu atzīmēšana, mērījumi un pārrēķins (beta)
+  5) Cirsmas skice — KML/KMZ/SHP/GeoJSON vai Kartes laukumi -> A4 PDF ar koordinātu tabulu (LKS-92 / LKS-2020)
   + Cenrādis (kopīgas cenas, sortimenti, izdevumi, noteikumi) un Saglabātie priekšvērtējumi
 """
 import streamlit as st
@@ -29,7 +30,7 @@ elif parole_ieslegta():
 
 NOSAUKUMI = {"sakums": "Sākums", "mezs": "Meža inventarizācija", "saglabatie": "Saglabātie",
              "cenradis": "Cenrādis", "ligumi": "Līgumi", "atskaites": "Atskaites",
-             "karte": "Karte (beta)"}
+             "karte": "Karte (beta)", "skice": "Cirsmas skice"}
 lapas = {atsl: st.Page(SADALAS[atsl][2], title=NOSAUKUMI[atsl], icon=nav(atsl), default=atsl == "sakums")
          for atsl in NOSAUKUMI}
 pg = st.navigation(list(lapas.values()))

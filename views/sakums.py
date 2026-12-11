@@ -26,6 +26,10 @@ KARTITES: list[tuple[str, str, str, str]] = [
      "Ortofoto, LiDAR veģetācijas augstums, VMD mežaudžu plāns un kadastrs vienā kartē. "
      "Zīmē un mēri cirsmas, importē KML, piesaisti laukumus nogabaliem.",
      "apjoms un iegādes summa pēc uzmērītajām platībām."),
+    ("skice", "Cirsmas skice",
+     "Ievelc cirsmas robežu (KML, KMZ, SHP, GeoJSON) vai ņem laukumus no Kartes — skice mērogā ar "
+     "virsotņu koordinātu tabulu LKS-92 vai LKS-2020 sistēmā un fona karti.",
+     "A4 PDF (viena vai visas cirsmas), SHP un CSV."),
     ("saglabatie", "Saglabātie darbi",
      "Visi saglabātie darbi vienuviet — inventarizācijas, kartes aprēķini, novērtējumi un "
      "līgumi. Meklē pēc kadastra nr., atver un turpini darbu.",
