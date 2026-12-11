@@ -12,7 +12,7 @@ from .ievade import Cirsma, Gredzens, Poligons, gredzena_laukums
 class Iestatijumi:
     ks: str = "92"                 # "92" | "20" — koordinātas skicē
     asis: str = "en"               # "en": X = austrumi; "ne": X = ziemeļi
-    merogs: str = "auto"           # "auto" | "2000" | "5000" | "10000" | "25000"
+    merogs: str = "5000"           # "1000" | "2000" | "5000" | "10000" | "25000"; iesniegšanai — 1:5000
     vienkarsot: float = 0.0        # Duglasa–Pekera pielaide metros (0 = nē)
     numeracija: str = "cw"         # "cw": pulksteņrādītāja virzienā no ZR stūra; "fails": kā failā
     krasa: str = "#000000"         # robežas līnijas krāsa

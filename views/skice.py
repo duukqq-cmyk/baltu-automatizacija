@@ -35,7 +35,7 @@ CIRTES = ["kailcirte pēc caurmēra", "kailcirte pēc vecuma", "izlases cirte p�
           "cita cirte"]
 MANTOT = ("ipasums", "kad", "datums", "adrese", "virsm", "mezn", "cv", "piez", "cert")
 KRASAS = {"#000000": "Melna", "#ff4b4b": "Sarkana"}
-MEROGI = {"auto": "Automātiski (līdz 1 ha — 1:5000)", "2000": "1:2000", "5000": "1:5000", "10000": "1:10000",
+MEROGI = {"5000": "1:5000", "1000": "1:1000", "2000": "1:2000", "10000": "1:10000",
           "25000": "1:25000"}
 VIENK = {0.0: "Nē", 0.5: "0,5 m pielaide", 1.0: "1 m pielaide", 2.0: "2 m pielaide", 5.0: "5 m pielaide"}
 BEZ_FONA = "Bez fona"
@@ -43,7 +43,7 @@ BEZ_FONA = "Bez fona"
 
 # ------------------------------------------------------------------ stāvoklis
 
-IEST_NOKL = {"ks": "92", "asis": "en", "merogs": "auto", "vienk": 0.0, "num": "cw", "krasa": "#000000",
+IEST_NOKL = {"ks": "92", "asis": "en", "merogs": "5000", "vienk": 0.0, "num": "cw", "krasa": "#000000",
              "kaimini": False, "josla": True, "fons": BEZ_FONA, "virsu": [], "intens": 100, "peleks": False}
 
 # Stāvoklis: dati glabājas ne-logrīku atslēgās (sk_cirsmas, sk_formas, sk__iest, sk__izv), logrīku atslēgas
@@ -61,6 +61,8 @@ def _sakt() -> None:
     iest = ss.setdefault("sk__iest", {})
     for k, v in IEST_NOKL.items():
         iest.setdefault(k, v)
+    if iest["merogs"] not in MEROGI:             # vecās sesijas "auto"
+        iest["merogs"] = "5000"
 
 
 def _uz_logrikiem() -> None:
@@ -257,7 +259,8 @@ with kreisa:
             st.segmented_control("Kolonnas tabulā", ["en", "ne"], key="sk_w_asis", on_change=_iest_mainits, args=("asis",),
                                  format_func={"en": "X = austrumi, Y = ziemeļi", "ne": "X = ziemeļi, Y = austrumi"}.get)
             k1, k2 = st.columns(2)
-            k1.selectbox("Mērogs", list(MEROGI), format_func=MEROGI.get, key="sk_w_merogs", on_change=_iest_mainits, args=("merogs",))
+            k1.selectbox("Mērogs", list(MEROGI), format_func=MEROGI.get, key="sk_w_merogs", on_change=_iest_mainits, args=("merogs",),
+                         help="Iesniegšanai — 1:5000. Citu mērogu izvēlies, ja skice vajadzīga savām vajadzībām.")
             k2.selectbox("Vienkāršot kontūru", list(VIENK), format_func=VIENK.get, key="sk_w_vienk", on_change=_iest_mainits, args=("vienk",),
                          help="GPS trasēm: atmet virsotnes, kas no taisnes atšķiras mazāk par pielaidi.")
             k1, k2 = st.columns(2)

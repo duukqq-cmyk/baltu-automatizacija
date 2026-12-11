@@ -24,7 +24,8 @@ CAP = 1493 / 2048                  # DejaVu Sans lielo burtu augstums / em
 RAMIS = (20.0, 10.0, 200.0, 287.0)       # x0, y0, x1, y1
 TABULA_KOL = (8.0, 20.5, 20.5)
 TABULA_W = sum(TABULA_KOL)
-MEROGI = (2000, 5000, 10000, 25000, 50000)
+MEROGI = (1000, 2000, 5000, 10000, 25000)
+NOKLUSETAIS_MEROGS = 5000           # skicēm iesniegšanai vienmēr 1:5000; citus izvēlas savām vajadzībām
 
 FORMAS_LAUKI = ("ipasums", "kad", "datums", "adrese", "virsm", "mezn", "kv", "nog", "cv", "piez", "cert")
 APLIECINAJUMS = ("Apliecinu, ka cirsmas robeža apvidū ir zināma un zemes vienības robežzīmes un robežstigas "
@@ -229,28 +230,15 @@ def izkartot(c: Cirsma, forma: dict, iest: Iestatijumi) -> Izkartojums:
         k = 1000 / N
         return (bx1 - bx0) * k + 10 <= K[2] - K[0] and (by1 - by0) * k + 10 <= K[3] - K[1]
 
-    def izvelet_merogu(K):
-        if iest.merogs != "auto":
-            N = int(iest.merogs)
-            return N, ietilpst(K, N), None
-        bazes = 5000 if platiba <= 1 else 10000
-        for N in [m for m in MEROGI if m >= bazes]:
-            if ietilpst(K, N):
-                return N, True, (bazes if N != bazes else None)
-        return 50000, False, bazes
-
+    N = int(iest.merogs) if str(iest.merogs).isdigit() else NOKLUSETAIS_MEROGS
     bloki, K = 1, karte_ar(1)
-    N, ok, baze = izvelet_merogu(K)
-    if nv > rindas:
-        K2 = karte_ar(2)
-        N2, ok2, baze2 = izvelet_merogu(K2)
-        if ok2 and N2 == N:
-            bloki, K, N, ok, baze = 2, K2, N2, ok2, baze2
+    ok = ietilpst(K, N)
+    if nv > rindas and ietilpst(karte_ar(2), N):
+        bloki, K = 2, karte_ar(2)
     lapa1 = min(nv, bloki * rindas)
     if not ok:
-        br.append(f"Cirsma mērogā 1:{N} neietilpst kartes laukumā — izvēlies sīkāku mērogu.")
-    elif baze:
-        br.append(f"Mērogā 1:{baze} cirsma neietilpst lapā — izmantots 1:{N}.")
+        br.append(f"Cirsma mērogā 1:{N} neietilpst kartes laukumā — izvēlies sīkāku mērogu "
+                  "(Iestatījumi → Mērogs).")
     if nv > lapa1:
         br.append(f"Koordinātu tabula turpinās nākamajā lapā ({nv - lapa1} virsotnes).")
     return Izkartojums(c, forma, iest, g, N, K, ((bx0 + bx1) / 2, (by0 + by1) / 2), galva, virsraksts_y, merogs_y,

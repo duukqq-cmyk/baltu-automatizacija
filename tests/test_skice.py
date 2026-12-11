@@ -201,11 +201,20 @@ def test_daudz_virsotnu_turpinajuma_lapa():
     assert any("Vienkāršot" in b for b in L.bridinajumi)
 
 
-def test_merogs_palielinas_ja_neietilpst():
+def test_merogs_vienmer_5000_ja_nav_izvelets_cits():
+    videjs = [(480000, 280000), (480200, 280000), (480200, 279850), (480000, 279850)]   # 3 ha
+    c = nolasit_failus([("a.kml", _kml(_poly_pm("x", _wgs(videjs))))])[0][0]
+    L = izkartot(c, _forma(), Iestatijumi())
+    assert L.merogs == 5000 and not any("neietilpst" in b for b in L.bridinajumi)
+    assert izkartot(c, _forma(), Iestatijumi(merogs="10000")).merogs == 10000
+
+
+def test_lielai_cirsmai_bridina_bet_merogu_nemaina():
     liels = [(480000, 280000), (482400, 280000), (482400, 278000), (480000, 278000)]   # 2,4 × 2 km
     c = nolasit_failus([("a.kml", _kml(_poly_pm("x", _wgs(liels))))])[0][0]
     L = izkartot(c, _forma(), Iestatijumi())
-    assert L.merogs == 25000 and any("1:10000" in b for b in L.bridinajumi)
+    assert L.merogs == 5000 and any("neietilpst" in b for b in L.bridinajumi)
+    assert not any("neietilpst" in b for b in izkartot(c, _forma(), Iestatijumi(merogs="25000")).bridinajumi)
 
 
 def test_kadastra_brīdinajums():

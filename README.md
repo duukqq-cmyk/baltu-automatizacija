@@ -260,8 +260,8 @@ virsotņu koordinātu tabulu, mērogā, ar ziemeļu bultu, lineāro mērogu un a
 - **Kontūra:** numerācija pulksteņrādītāja virzienā no ZR stūra (vai kā failā), bez atkārtota beigu
   punkta; vienkāršošana GPS trasēm (Duglass–Pekers, brīdina, ja platība mainās > 0,5 %); pārbaudes —
   robeža krusto sevi, nenoslēgta līnija, kadastrā ne 11 cipari, ārpus Latvijas.
-- **Mērogs:** līdz 1 ha 1:5000, virs 1 ha 1:10000; ja neietilpst — automātiski sīkāks. Gara tabula
-  sadalās divās kolonnās vai turpinās nākamajā lapā.
+- **Mērogs:** vienmēr 1:5000 (iesniegšanai); savām vajadzībām var izvēlēties 1:1000–1:25000. Ja cirsma
+  neietilpst lapā, rīks brīdina. Gara tabula sadalās divās kolonnās vai turpinās nākamajā lapā.
 - **Fona karte:** LVM GEO ortofoto vai topokarte, virsū kadastra robežas / VMD nogabali (tie paši slāņi
   kā Kartē, `karte/slani.py`); pieprasa serveris, ja vajag — caur `VZD_PROXY`.
 - **Rezultāts:** PDF (viena vai visas cirsmas vienā failā), SHP slānis (visas cirsmas ar platību un
